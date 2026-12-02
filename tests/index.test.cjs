@@ -115,7 +115,7 @@ test('a watch request records the platform and starts a refresh that sends a fra
   assert.equal(app.storage.getItem('weatherline.platform'), 'gabbro');
   await settle();
   await settle();
-  assert.equal(app.requests.length, 1, 'the forecast was requested');
+  assert.equal(app.requests.length, 2, 'the forecast and place lookup started in parallel');
   var xhr = app.requests[0];
   xhr.status = 200;
   xhr.responseText = forecastBody();
@@ -137,11 +137,11 @@ test('a request during a refresh does not start a second one', async function(t)
   app.listeners.ready();
   await settle();
   await settle();
-  assert.equal(app.requests.length, 1);
+  assert.equal(app.requests.length, 2);
   app.listeners.appmessage({payload: {REQUEST: 1}});
   await settle();
   await settle();
-  assert.equal(app.requests.length, 1, 'still the one forecast request');
+  assert.equal(app.requests.length, 2, 'still the one refresh in flight');
 });
 
 test('saving settings mid-fetch keeps the fetch and redraws with the new unit', async function(t) {
@@ -469,4 +469,61 @@ test('fixed city location skips phone geolocation and resolves a typed city name
   }));
   await settle();
   assert.ok(app.requests[2].url.indexOf('latitude=47.61&longitude=-122.33') > 0);
+});
+
+test('when the parallel place lookup finishes first, only one Bluetooth frame is sent', async function(t) {
+  var realNow = Date.now;
+  Date.now = function() { return NOW_MS; };
+  var app = boot({watchInfo: {platform: 'emery'}});
+  t.after(function() {
+    app.restore();
+    Date.now = realNow;
+  });
+
+  app.listeners.ready();
+  await settle();
+  await settle();
+  assert.equal(app.requests.length, 2);
+  // Reverse geocode resolves before Open-Meteo returns.
+  answer(app.requests[1], JSON.stringify({city: 'Austin'}));
+  assert.equal(app.sent.length, 0, 'does not send before forecast arrives');
+  answer(app.requests[0], forecastBody());
+  assert.equal(app.sent.length, 1, 'single Bluetooth transfer includes the place name');
+  var cache = JSON.parse(app.storage.getItem('weatherline.forecast'));
+  assert.equal(cache.place, 'Austin');
+});
+
+test('saving settings preserves remaining refresh time and triggers immediately when shortened past elapsed', async function(t) {
+  var realNow = Date.now;
+  Date.now = function() { return NOW_MS; };
+  var app = boot({watchInfo: {platform: 'emery'}});
+  t.after(function() {
+    app.restore();
+    Date.now = realNow;
+  });
+
+  app.listeners.ready();
+  await settle();
+  await settle();
+  answer(app.requests[1], JSON.stringify({city: 'Austin'}));
+  answer(app.requests[0], forecastBody());
+  app.timers.length = 0;
+
+  // 20 minutes later, changing theme preserves the remaining 40 minutes of the 60m interval.
+  Date.now = function() { return NOW_MS + 20 * 60000; };
+  app.listeners.webviewclosed({
+    response: encodeURIComponent(JSON.stringify({days: 2, unit: 'F', refreshMin: 60, theme: 'light'}))
+  });
+  assert.equal(app.timers.length, 1);
+  assert.equal(app.timers[0].ms, 40 * 60000);
+  assert.equal(app.requests.length, 2, 'no new fetch when time remains');
+
+  // 40 minutes after the fetch, shortening refreshMin to 30m refreshes immediately.
+  Date.now = function() { return NOW_MS + 40 * 60000; };
+  app.listeners.webviewclosed({
+    response: encodeURIComponent(JSON.stringify({days: 2, unit: 'F', refreshMin: 30, theme: 'light'}))
+  });
+  await settle();
+  await settle();
+  assert.equal(app.requests.length, 3, 'triggered immediate refresh when shortened below elapsed');
 });

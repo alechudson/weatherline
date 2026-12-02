@@ -14,9 +14,6 @@ typedef struct {
   Rect windnow;
   Rect battery;
   Rect time;
-  Rect temp;
-  Rect date;
-  Rect place;
   Rect meta;
   Rect cloud;
   Rect plot;
@@ -33,9 +30,6 @@ static const Layout LAYOUT = {
   .windnow = {98, 36, 60, 16},
   .battery = {158, 36, 52, 16},
   .time = {60, 197, 140, 34},
-  .temp = {0, 0, 0, 0},
-  .date = {0, 0, 0, 0},
-  .place = {0, 0, 0, 0},
   .meta = {40, 178, 180, 19},
   .cloud = {36, 56, 188, 15},
   .plot = {36, 72, 188, 74},
@@ -51,9 +45,6 @@ static const Layout LAYOUT = {
   .windnow = {70, 1, 60, 16},
   .battery = {130, 1, 60, 16},
   .time = {0, 151, 200, 52},
-  .temp = {0, 0, 0, 0},
-  .date = {0, 0, 0, 0},
-  .place = {0, 0, 0, 0},
   .meta = {10, 206, 180, 19},
   .cloud = {10, 20, 180, 16},
   .plot = {10, 37, 180, 78},

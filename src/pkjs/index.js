@@ -31,6 +31,40 @@ var lastSent = null;
 var lastSentHash = localStorage.getItem(SENT_HASH_KEY) || null;
 // When a refresh last checked the location and had a forecast to show, in ms.
 var checkedAt = readCheckedAt();
+// In-memory copies of localStorage blobs so a refresh cycle does not repeatedly JSON.parse
+// and validate the 144-hour forecast cache.
+var cacheLoaded = false;
+var cachedForecast = null;
+var settingsLoaded = false;
+var cachedSettings = null;
+
+function getCache() {
+  if (!cacheLoaded) {
+    cachedForecast = forecast.readCache(localStorage);
+    cacheLoaded = true;
+  }
+  return cachedForecast;
+}
+
+function saveCache(value) {
+  cachedForecast = value;
+  cacheLoaded = true;
+  forecast.writeCache(localStorage, value);
+}
+
+function getSettings() {
+  if (!settingsLoaded) {
+    cachedSettings = settings.readSettings(localStorage);
+    settingsLoaded = true;
+  }
+  return cachedSettings;
+}
+
+function saveSettings(value) {
+  cachedSettings = settings.writeSettings(localStorage, value);
+  settingsLoaded = true;
+  return cachedSettings;
+}
 
 function isNum(value) {
   return typeof value === 'number' && isFinite(value);
@@ -149,7 +183,7 @@ function sendPending() {
 
 function sendForecast(cached) {
   if (!cached) return false;
-  var st = settings.readSettings(localStorage);
+  var st = getSettings();
   var bytes = frame.buildFrame(cached, st, watchPlatform(), nowUnix());
   if (!bytes) return false;
   return queueSend({
@@ -162,7 +196,7 @@ function sendForecast(cached) {
 
 // The top-row and alert preferences have to reach the watch even before any forecast arrives.
 function sendTopLine() {
-  var st = settings.readSettings(localStorage);
+  var st = getSettings();
   var dict = {};
   dict[messageKeys.TOPLINE] = frame.packPrefs(st);
   Pebble.sendAppMessage(dict, function() {}, function() {});
@@ -177,8 +211,8 @@ function skipFetch(cached, fix, st) {
 
 function armRefresh(delayMs) {
   if (refreshTimer) clearTimeout(refreshTimer);
-  var st = settings.readSettings(localStorage);
-  var wait = isNum(delayMs) && delayMs >= 1000 ? delayMs : st.refreshMin * 60000;
+  var st = getSettings();
+  var wait = isNum(delayMs) ? Math.max(1000, delayMs) : st.refreshMin * 60000;
   refreshTimer = setTimeout(function() {
     refreshTimer = null;
     cycle();
@@ -197,7 +231,7 @@ function finish(gen, checked) {
   armRefresh();
 }
 
-function requestPlace(lat, lon, gen) {
+function requestPlace(lat, lon, gen, onFound) {
   var xhr = new XMLHttpRequest();
   xhr.open('GET', forecast.placeUrl(lat, lon));
   xhr.timeout = 4000;
@@ -205,11 +239,12 @@ function requestPlace(lat, lon, gen) {
     if (gen !== generation || xhr.status !== 200) return;
     var name = forecast.placeFromBody(xhr.responseText);
     if (!name) return;
-    var current = forecast.readCache(localStorage);
+    if (onFound && onFound(name) === true) return;
+    var current = getCache();
     if (!current || !locate.samePlace(current, {lat: lat, lon: lon})) return;
     current.place = name;
     current.placeFull = true;
-    forecast.writeCache(localStorage, current);
+    saveCache(current);
     sendForecast(current);
   };
   xhr.onerror = function() {};
@@ -218,31 +253,34 @@ function requestPlace(lat, lon, gen) {
 }
 
 function fetchForecast(fix, gen) {
+  var previous = getCache();
+  var lat = fix.lat;
+  var lon = fix.lon;
+  var place = forecast.storedPlace(fix.place);
+  // A name stored before places were kept whole was clipped, so it is looked up again.
+  if (!place && previous && previous.placeFull && locate.samePlace(previous, fix)) {
+    lat = previous.lat;
+    lon = previous.lon;
+    place = previous.place || '';
+  }
+  var forecastDone = false;
+
   var xhr = new XMLHttpRequest();
-  xhr.open('GET', forecast.forecastUrl(fix.lat, fix.lon));
+  xhr.open('GET', forecast.forecastUrl(lat, lon));
   xhr.timeout = 20000;
   xhr.onload = function() {
     if (gen !== generation) return;
+    forecastDone = true;
     if (xhr.status !== 200) {
-      sendForecast(forecast.readCache(localStorage));
+      sendForecast(getCache());
       finish(gen);
       return;
     }
     var parsed = forecast.parseForecast(xhr.responseText, nowUnix());
     if (!parsed) {
-      sendForecast(forecast.readCache(localStorage));
+      sendForecast(getCache());
       finish(gen);
       return;
-    }
-    var previous = forecast.readCache(localStorage);
-    var lat = fix.lat;
-    var lon = fix.lon;
-    var place = forecast.storedPlace(fix.place);
-    // A name stored before places were kept whole was clipped, so it is looked up again.
-    if (!place && previous && previous.placeFull && locate.samePlace(previous, fix)) {
-      lat = previous.lat;
-      lon = previous.lon;
-      place = previous.place || '';
     }
     var stored = {
       fetchedAt: parsed.fetchedAt,
@@ -256,19 +294,30 @@ function fetchForecast(fix, gen) {
       place: place,
       placeFull: true
     };
-    forecast.writeCache(localStorage, stored);
+    saveCache(stored);
     sendForecast(stored);
-    // The name only changes with the place, so a known one is kept.
-    if (!place) requestPlace(lat, lon, gen);
     finish(gen, true);
   };
   xhr.onerror = function() {
     if (gen !== generation) return;
-    sendForecast(forecast.readCache(localStorage));
+    forecastDone = true;
+    sendForecast(getCache());
     finish(gen);
   };
   xhr.ontimeout = xhr.onerror;
   xhr.send();
+
+  // Start the place lookup in parallel when the name is unknown so it rides in the first
+  // Bluetooth frame whenever reverse geocoding finishes before the forecast does.
+  if (!place) {
+    requestPlace(lat, lon, gen, function(name) {
+      if (!forecastDone) {
+        place = name;
+        return true;
+      }
+      return false;
+    });
+  }
 }
 
 function geocodeFixed(query) {
@@ -304,7 +353,7 @@ function resolveTarget(st, gen) {
           updated.fixedLon = found.lon;
           updated.fixedPlace = found.place || updated.fixedPlace || '';
           updated.fixedQuery = '';
-          settings.writeSettings(localStorage, updated);
+          saveSettings(updated);
           return found;
         }
         if (isNum(st.fixedLat) && isNum(st.fixedLon)) {
@@ -330,8 +379,8 @@ function resolveTarget(st, gen) {
 function cycle(sendFirst) {
   var gen = ++generation;
   busySince = Date.now();
-  var st = settings.readSettings(localStorage);
-  var cached = forecast.readCache(localStorage);
+  var st = getSettings();
+  var cached = getCache();
   if (sendFirst) sendForecast(cached);
   resolveTarget(st, gen).then(function(fix) {
     if (gen !== generation) return;
@@ -363,12 +412,12 @@ function busy() {
 }
 
 Pebble.addEventListener('ready', function() {
-  var cached = forecast.readCache(localStorage);
+  var cached = getCache();
   if (cached && recentlyChecked()) {
     // Re-launching the watchface inside the refresh window skips geolocation and network;
     // the cached frame only goes over Bluetooth if it changed (at midnight, say).
     sendForecast(cached);
-    var st = settings.readSettings(localStorage);
+    var st = getSettings();
     armRefresh(st.refreshMin * 60000 - (Date.now() - checkedAt));
     return;
   }
@@ -378,7 +427,7 @@ Pebble.addEventListener('ready', function() {
 // A refresh inside the interval already found the place and a fresh forecast.
 function recentlyChecked() {
   if (!checkedAt) return false;
-  var st = settings.readSettings(localStorage);
+  var st = getSettings();
   var elapsed = Date.now() - checkedAt;
   return elapsed >= 0 && elapsed < st.refreshMin * 60000;
 }
@@ -397,25 +446,27 @@ Pebble.addEventListener('appmessage', function(e) {
     localStorage.removeItem(SENT_HASH_KEY);
   }
   if (busy()) {
-    if (needFrame) sendForecast(forecast.readCache(localStorage));
+    if (needFrame) sendForecast(getCache());
     return;
   }
   if (recentlyChecked()) {
     // Nothing new to fetch; the watch gets the stored frame only if it has changed.
-    sendForecast(forecast.readCache(localStorage));
+    sendForecast(getCache());
     return;
   }
   cycle(needFrame);
 });
 
 Pebble.addEventListener('showConfiguration', function() {
-  Pebble.openURL(settings.configPage(settings.readSettings(localStorage)));
+  Pebble.openURL(settings.configPage(getSettings()));
 });
 
 Pebble.addEventListener('webviewclosed', function(e) {
-  var prev = settings.readSettings(localStorage);
+  var prev = getSettings();
   var stored = settings.applyConfig(localStorage, e && e.response);
   if (!stored) return;
+  cachedSettings = stored;
+  settingsLoaded = true;
   var locationChanged = prev.locationMode !== stored.locationMode
     || prev.fixedLat !== stored.fixedLat
     || prev.fixedLon !== stored.fixedLon
@@ -429,7 +480,19 @@ Pebble.addEventListener('webviewclosed', function(e) {
   // Redraw the stored forecast with the new settings. A refresh in flight keeps going
   // and re-arms the timer with the new interval when it ends. With no forecast yet, the
   // top-row and alert preferences still go to the watch on their own.
-  var cached = forecast.readCache(localStorage);
+  var cached = getCache();
   if (!sendForecast(cached) && !cached && !busy()) sendTopLine();
-  if (!busy()) armRefresh();
+  if (!busy()) {
+    if (checkedAt > 0) {
+      var interval = stored.refreshMin * 60000;
+      var elapsed = Date.now() - checkedAt;
+      if (elapsed >= interval) {
+        cycle(false);
+      } else {
+        armRefresh(elapsed >= 0 ? interval - elapsed : interval);
+      }
+    } else {
+      armRefresh();
+    }
+  }
 });
