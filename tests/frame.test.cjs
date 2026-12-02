@@ -150,6 +150,31 @@ test('v5 packs hours into 9 bytes and carries refreshMin, freezeY, slots, feels,
   assert.equal(u.sunEvents[1].sunrise, false);
 });
 
+test('sun events anchor to local midnight so the frame stays hash-stable all day', function() {
+  var offset = -21600;
+  var midnight = Math.floor((NOW + offset) / 86400) * 86400 - offset;
+  var forecastValue = {
+    fetchedAt: midnight + 3600,
+    utcOffsetSeconds: offset,
+    currentC: 18,
+    currentApparentC: 17,
+    place: 'Hill',
+    days: [
+      {time: midnight, minC: 10, maxC: 22, sunrise: midnight + 6 * 3600, sunset: midnight + 18 * 3600},
+      {time: midnight + 86400, minC: 11, maxC: 23, sunrise: midnight + 86400 + 6 * 3600, sunset: midnight + 86400 + 18 * 3600}
+    ],
+    hours: [
+      {time: midnight, tempC: 12, apparentC: 11, rainMm: 0, snowCm: 0, cloud: 10, isDay: 0},
+      {time: midnight + 3600, tempC: 14, apparentC: 13, rainMm: 0, snowCm: 0, cloud: 10, isDay: 0}
+    ]
+  };
+  var morning = frame.buildFrame(forecastValue, settings(1, 'F'), 'emery', midnight + 5 * 3600);
+  var afternoon = frame.buildFrame(forecastValue, settings(1, 'F'), 'emery', midnight + 14 * 3600);
+  var night = frame.buildFrame(forecastValue, settings(1, 'F'), 'emery', midnight + 23 * 3600);
+  assert.deepEqual(Array.from(morning), Array.from(afternoon));
+  assert.deepEqual(Array.from(morning), Array.from(night));
+});
+
 test('each hour carries its temperature and wind speed in the chosen units', function() {
   var start = 1794722400;
   function hour(i, tempC, kmh) {

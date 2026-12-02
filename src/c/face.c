@@ -156,21 +156,29 @@ typedef struct {
   bool night_bar;
 } Theme;
 
+typedef struct {
+  uint32_t a;
+  uint32_t b;
+  int len;
+} BlobHash;
+
 static Face s_face;
-static Face s_scratch;
 // Kept apart from the frame so preferences survive before the first forecast, and a restart.
 static uint8_t s_top_left = SLOT_STEPS;
 static uint8_t s_top_center = SLOT_WIND;
 static bool s_bt_alert = false;
-// The frame as stored on the watch, so a repeat of it skips the flash write.
-static uint8_t s_blob[FACE_MAX_BYTES];
-static int s_blob_len = 0;
+// Hashes of the stored frame and its static-chart bytes so duplicate frames skip flash writes
+// and header-only updates (place name, top slots, BT alert) keep the chart cache intact.
+static BlobHash s_blob_hash;
+static BlobHash s_chart_hash;
 
 // Precomputed per-frame geometry and labels, and an 8-bit cache of the static chart.
 static int16_t s_col_mid[FACE_MAX_HOURS];
 static DayLabel s_day_labels[FACE_MAX_DAYS];
 static GBitmap *s_chart_cache;
 static bool s_chart_cache_valid;
+static GSize s_am_size;
+static GSize s_pm_size;
 
 // Partial-redraw state so minute ticks only repaint regions that actually changed.
 static uint8_t s_dirty = FACE_DIRTY_ALL;
@@ -191,89 +199,109 @@ static bool s_quick_view = false;
 
 static const char *WEEKDAYS[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
 
+#define COLOR_DEF(name) {.argb = GColor##name##ARGB8}
+
 // One palette per theme: grays for clouds and wind, a warm and a cool tone for warmer and
 // colder than yesterday, blue for water, a quiet band for night, a ramp for the line that
 // tints only toward hot and freezing, and one orange accent. The watch's reflective panel
 // mutes color a lot (pastels land near white, oranges near peach), so every color here was
 // picked by how it looks after the SDK's panel color correction, not by its nominal value.
-static Theme theme(void) {
-  Theme t;
-  t.striped_colder = false;
-  t.thermal_width = false;
-  t.night_bar = false;
-  // Until the first forecast arrives, the face is dark.
-  if (s_face.mono) {
-    // Brightness carries the meaning: warmer is a bright checker, colder dim stripes, and
-    // night a dark gray band.
-    t.bg = GColorBlack;
-    t.text = GColorWhite;
-    t.muted = GColorLightGray;
-    t.grid = GColorDarkGray;
-    t.warmer = GColorWhite;
-    t.colder = GColorLightGray;
-    t.striped_colder = true;
-    t.night_bar = true;
-    t.rain = GColorLightGray;
-    t.snow = GColorWhite;
-    t.now = GColorWhite;
-    t.sky_cloud = GColorLightGray;
-    t.sky_night = GColorLightGray;
-    t.cloud_rim = GColorWhite;
-    t.wind = GColorDarkGray;
-    t.wind_barb = GColorWhite;
-    t.accent = GColorWhite;
-    t.thermal[0] = GColorWhite;
-    t.thermal[1] = GColorWhite;
-    t.thermal[2] = GColorWhite;
-    t.thermal[3] = GColorWhite;
-    t.thermal[4] = GColorWhite;
-    t.thermal_width = true;
-  } else if (s_face.light) {
-    t.bg = GColorWhite;
-    t.text = GColorBlack;
-    t.muted = GColorDarkGray;
-    t.grid = GColorLightGray;
-    t.warmer = GColorOrange;
-    t.colder = GColorBlueMoon;
-    t.rain = GColorBlue;
-    t.snow = GColorDarkGray;
-    t.now = GColorBlack;
-    t.sky_cloud = GColorLightGray;
-    t.sky_night = GColorBabyBlueEyes;
-    t.cloud_rim = GColorDarkGray;
-    t.wind = GColorLightGray;
-    t.wind_barb = GColorBlack;
-    t.accent = GColorOrange;
-    t.thermal[0] = GColorDukeBlue;
-    t.thermal[1] = GColorBlueMoon;
-    t.thermal[2] = GColorBlack;
-    t.thermal[3] = GColorWindsorTan;
-    t.thermal[4] = GColorRed;
-  } else {
-    t.bg = GColorBlack;
-    t.text = GColorWhite;
-    t.muted = GColorLightGray;
-    t.grid = GColorDarkGray;
-    t.warmer = GColorChromeYellow;
-    t.colder = GColorPictonBlue;
-    t.rain = GColorVividCerulean;
-    t.snow = GColorWhite;
-    t.now = GColorWhite;
-    t.sky_cloud = GColorLightGray;
-    t.sky_night = GColorOxfordBlue;
-    t.cloud_rim = GColorWhite;
-    t.wind = GColorDarkGray;
-    t.wind_barb = GColorWhite;
-    t.accent = GColorChromeYellow;
+static const Theme THEMES[3] = {
+  // 0: Dark (also used until the first forecast arrives).
+  {
+    .bg = COLOR_DEF(Black),
+    .text = COLOR_DEF(White),
+    .muted = COLOR_DEF(LightGray),
+    .grid = COLOR_DEF(DarkGray),
+    .warmer = COLOR_DEF(ChromeYellow),
+    .colder = COLOR_DEF(PictonBlue),
+    .rain = COLOR_DEF(VividCerulean),
+    .snow = COLOR_DEF(White),
+    .now = COLOR_DEF(White),
+    .sky_cloud = COLOR_DEF(LightGray),
+    .sky_night = COLOR_DEF(OxfordBlue),
+    .cloud_rim = COLOR_DEF(White),
+    .wind = COLOR_DEF(DarkGray),
+    .wind_barb = COLOR_DEF(White),
+    .accent = COLOR_DEF(ChromeYellow),
     // Mild is plain white. Pale tints wash out to white on the reflective panel, so each
     // other stop is a color that still reads as itself there.
-    t.thermal[0] = GColorPictonBlue;
-    t.thermal[1] = GColorCyan;
-    t.thermal[2] = GColorWhite;
-    t.thermal[3] = GColorChromeYellow;
-    t.thermal[4] = GColorSunsetOrange;
-  }
-  return t;
+    .thermal = {
+      COLOR_DEF(PictonBlue),
+      COLOR_DEF(Cyan),
+      COLOR_DEF(White),
+      COLOR_DEF(ChromeYellow),
+      COLOR_DEF(SunsetOrange),
+    },
+    .striped_colder = false,
+    .thermal_width = false,
+    .night_bar = false,
+  },
+  // 1: Light.
+  {
+    .bg = COLOR_DEF(White),
+    .text = COLOR_DEF(Black),
+    .muted = COLOR_DEF(DarkGray),
+    .grid = COLOR_DEF(LightGray),
+    .warmer = COLOR_DEF(Orange),
+    .colder = COLOR_DEF(BlueMoon),
+    .rain = COLOR_DEF(Blue),
+    .snow = COLOR_DEF(DarkGray),
+    .now = COLOR_DEF(Black),
+    .sky_cloud = COLOR_DEF(LightGray),
+    .sky_night = COLOR_DEF(BabyBlueEyes),
+    .cloud_rim = COLOR_DEF(DarkGray),
+    .wind = COLOR_DEF(LightGray),
+    .wind_barb = COLOR_DEF(Black),
+    .accent = COLOR_DEF(Orange),
+    .thermal = {
+      COLOR_DEF(DukeBlue),
+      COLOR_DEF(BlueMoon),
+      COLOR_DEF(Black),
+      COLOR_DEF(WindsorTan),
+      COLOR_DEF(Red),
+    },
+    .striped_colder = false,
+    .thermal_width = false,
+    .night_bar = false,
+  },
+  // 2: Mono — brightness carries the meaning: warmer is a bright checker, colder dim stripes,
+  // and night a light bar under the chart.
+  {
+    .bg = COLOR_DEF(Black),
+    .text = COLOR_DEF(White),
+    .muted = COLOR_DEF(LightGray),
+    .grid = COLOR_DEF(DarkGray),
+    .warmer = COLOR_DEF(White),
+    .colder = COLOR_DEF(LightGray),
+    .rain = COLOR_DEF(LightGray),
+    .snow = COLOR_DEF(White),
+    .now = COLOR_DEF(White),
+    .sky_cloud = COLOR_DEF(LightGray),
+    .sky_night = COLOR_DEF(LightGray),
+    .cloud_rim = COLOR_DEF(White),
+    .wind = COLOR_DEF(DarkGray),
+    .wind_barb = COLOR_DEF(White),
+    .accent = COLOR_DEF(White),
+    .thermal = {
+      COLOR_DEF(White),
+      COLOR_DEF(White),
+      COLOR_DEF(White),
+      COLOR_DEF(White),
+      COLOR_DEF(White),
+    },
+    .striped_colder = true,
+    .thermal_width = true,
+    .night_bar = true,
+  },
+};
+
+#undef COLOR_DEF
+
+static const Theme *current_theme(void) {
+  if (s_face.mono) return &THEMES[2];
+  if (s_face.light) return &THEMES[1];
+  return &THEMES[0];
 }
 
 static uint32_t read_u32(const uint8_t *p) {
@@ -300,24 +328,68 @@ static int column_mid(int i, int n, int plot_w) {
   return column_x(i, n, plot_w) + column_w(i, n, plot_w) / 2;
 }
 
+static void hash_update(BlobHash *h, const uint8_t *data, int len) {
+  int i;
+  for (i = 0; i < len; i++) {
+    uint8_t c = data[i];
+    h->a = (h->a ^ c) * 16777619u;
+    h->b = ((h->b << 5) + h->b) ^ c;
+  }
+  h->len += len;
+}
+
+static BlobHash hash_blob(const uint8_t *data, int len) {
+  BlobHash h = {.a = 2166136261u, .b = 5381u, .len = 0};
+  hash_update(&h, data, len);
+  return h;
+}
+
+// Hashes only the bytes that affect `prepare_frame()` and `draw_static_chart()`.
+static BlobHash hash_chart(const uint8_t *data) {
+  BlobHash h = {.a = 2166136261u, .b = 5381u, .len = 0};
+  uint8_t flags = data[2] & (0x0F | FACE_LIGHT_FLAG | FACE_MONO_FLAG);
+  uint8_t hour_count = data[3];
+  uint8_t day_count = data[22];
+  uint8_t freeze_y = data[40];
+  hash_update(&h, &flags, 1);
+  hash_update(&h, &hour_count, 1);
+  hash_update(&h, data + 8, 4);   // window_start
+  hash_update(&h, data + 16, 4);  // utc_offset
+  hash_update(&h, &day_count, 1);
+  hash_update(&h, &freeze_y, 1);
+  int body_len = (int)hour_count * FACE_HOUR_BYTES + (int)day_count * FACE_DAY_BYTES;
+  hash_update(&h, data + FACE_HEADER_BYTES, body_len);
+  return h;
+}
+
+static bool hash_eq(BlobHash x, BlobHash y) {
+  return x.len == y.len && x.a == y.a && x.b == y.b;
+}
+
 static void prepare_frame(void);
 
-static bool unpack(Face *face, const uint8_t *data, int len) {
-  memset(face, 0, sizeof(*face));
+static bool validate_frame(const uint8_t *data, int len) {
   if (!data || len < FACE_HEADER_BYTES || len > FACE_MAX_BYTES) return false;
   if (data[0] != FACE_VERSION || data[1] != FACE_PLATFORM) return false;
+  uint8_t hour_count = data[3];
+  uint8_t day_count = data[22];
+  uint8_t sun_count = data[42];
+  if (hour_count > FACE_MAX_HOURS || day_count > FACE_MAX_DAYS || sun_count > FACE_MAX_SUNS) {
+    return false;
+  }
+  int expect = FACE_HEADER_BYTES + (int)hour_count * FACE_HOUR_BYTES
+               + (int)day_count * FACE_DAY_BYTES + (int)sun_count * 4;
+  return expect == len;
+}
+
+static void unpack_valid(Face *face, const uint8_t *data) {
+  memset(face, 0, sizeof(*face));
   uint8_t hour_count = data[3];
   uint8_t day_count = data[22];
   uint8_t refresh_min = data[23];
   uint8_t freeze_y = data[40];
   uint8_t slots = data[41];
   uint8_t sun_count = data[42];
-  int expect = FACE_HEADER_BYTES + (int)hour_count * FACE_HOUR_BYTES
-               + (int)day_count * FACE_DAY_BYTES + (int)sun_count * 4;
-  if (expect != len) return false;
-  if (hour_count > FACE_MAX_HOURS || day_count > FACE_MAX_DAYS || sun_count > FACE_MAX_SUNS) {
-    return false;
-  }
 
   face->ok = true;
   face->light = (data[2] & FACE_LIGHT_FLAG) != 0;
@@ -379,22 +451,28 @@ static bool unpack(Face *face, const uint8_t *data, int len) {
     face->sun_events[i] = read_u32(p);
     p += 4;
   }
-  return true;
 }
 
 // Chunks land before the length, so a reboot mid-write keeps the previous frame.
+// Unchanged chunks are skipped so header-only updates (place name, top slots) avoid NOR flash wear.
 static void save_bytes(const uint8_t *data, int len) {
+  uint8_t existing[FACE_CHUNK];
   int off = 0;
   uint32_t key = FACE_DATA_KEY;
   while (off < len) {
     int n = len - off;
     if (n > FACE_CHUNK) n = FACE_CHUNK;
-    int wrote = persist_write_data(key, data + off, (size_t)n);
-    if (wrote < 0) return;
+    if (persist_read_data(key, existing, (size_t)n) != n ||
+        memcmp(existing, data + off, (size_t)n) != 0) {
+      int wrote = persist_write_data(key, data + off, (size_t)n);
+      if (wrote < 0) return;
+    }
     key += 1;
     off += n;
   }
-  persist_write_int(FACE_LEN_KEY, len);
+  if (!persist_exists(FACE_LEN_KEY) || persist_read_int(FACE_LEN_KEY) != len) {
+    persist_write_int(FACE_LEN_KEY, len);
+  }
 }
 
 static int pack_prefs(uint8_t center, uint8_t left, bool bt_alert) {
@@ -430,23 +508,80 @@ bool face_bt_alert_enabled(void) {
   return s_bt_alert;
 }
 
+static bool slot_frame_changed(uint8_t slot, bool chart_changed, bool fetched_changed,
+                               bool feels_changed, bool sun_changed) {
+  switch (slot) {
+    case SLOT_WIND:
+    case SLOT_HUMIDITY:
+    case SLOT_UV:
+      return chart_changed;
+    case SLOT_UPDATED:
+      return fetched_changed;
+    case SLOT_FEELS:
+      return chart_changed || fetched_changed || feels_changed;
+    case SLOT_SUN:
+      return sun_changed;
+    default:
+      return false;
+  }
+}
+
 uint8_t face_set_frame(const uint8_t *data, int len) {
-  if (s_face.ok && len == s_blob_len && memcmp(data, s_blob, (size_t)len) == 0) return 0;
-  if (!unpack(&s_scratch, data, len)) return 0;
-  bool full = !s_face.ok || s_scratch.light != s_face.light || s_scratch.mono != s_face.mono;
-  uint8_t pref_dirty = apply_prefs(s_scratch.top_center, s_scratch.top_left, s_scratch.bt_alert);
-  bool meta_changed = full || strncmp(s_face.place, s_scratch.place, sizeof(s_face.place)) != 0;
-  s_face = s_scratch;
-  prepare_frame();
-  s_chart_cache_valid = false;
+  if (!validate_frame(data, len)) return 0;
+  BlobHash h = hash_blob(data, len);
+  if (s_face.ok && hash_eq(h, s_blob_hash)) return 0;
+
+  bool prev_ok = s_face.ok;
+  bool prev_light = s_face.light;
+  bool prev_mono = s_face.mono;
+  uint32_t prev_fetched_at = s_face.fetched_at;
+  uint32_t prev_window_end = s_face.window_end;
+  int16_t prev_current_deg = s_face.current_deg;
+  int8_t prev_current_feels = s_face.current_feels;
+  uint8_t prev_sun_count = s_face.sun_count;
+  uint32_t prev_sun_events[FACE_MAX_SUNS];
+  if (prev_sun_count > 0) {
+    memcpy(prev_sun_events, s_face.sun_events, prev_sun_count * sizeof(uint32_t));
+  }
+  char prev_place[sizeof(s_face.place)];
+  memcpy(prev_place, s_face.place, sizeof(prev_place));
+
+  unpack_valid(&s_face, data);
+
+  bool full = !prev_ok || s_face.light != prev_light || s_face.mono != prev_mono;
+  uint8_t pref_dirty = apply_prefs(s_face.top_center, s_face.top_left, s_face.bt_alert);
+  bool meta_changed = full || strncmp(prev_place, s_face.place, sizeof(s_face.place)) != 0;
+  BlobHash ch = hash_chart(data);
+  bool chart_changed = !prev_ok || !hash_eq(ch, s_chart_hash);
+  if (chart_changed) {
+    prepare_frame();
+    s_chart_cache_valid = false;
+    s_chart_hash = ch;
+  }
   save_bytes(data, len);
-  memcpy(s_blob, data, (size_t)len);
-  s_blob_len = len;
+  s_blob_hash = h;
+
   if (full) return FACE_DIRTY_ALL;
-  uint8_t mask = FACE_DIRTY_CHART | pref_dirty;
+  bool fetched_changed = prev_fetched_at != s_face.fetched_at;
+  bool now_changed = chart_changed || fetched_changed
+                     || prev_window_end != s_face.window_end
+                     || prev_current_deg != s_face.current_deg;
+  bool sun_changed = prev_sun_count != s_face.sun_count
+                     || (s_face.sun_count > 0
+                         && memcmp(prev_sun_events, s_face.sun_events,
+                                   s_face.sun_count * sizeof(uint32_t)) != 0);
+  bool feels_changed = prev_current_feels != s_face.current_feels;
+
+  uint8_t mask = pref_dirty;
+  if (now_changed) mask |= FACE_DIRTY_CHART;
   if (meta_changed) mask |= FACE_DIRTY_META;
-  if (s_top_left != SLOT_STEPS && s_top_left != SLOT_OFF) mask |= FACE_DIRTY_STEPS;
-  if (s_top_center != SLOT_STEPS && s_top_center != SLOT_OFF) mask |= FACE_DIRTY_TOP_CENTER;
+  if (slot_frame_changed(s_top_left, chart_changed, fetched_changed, feels_changed, sun_changed)) {
+    mask |= FACE_DIRTY_STEPS;
+  }
+  if (slot_frame_changed(s_top_center, chart_changed, fetched_changed, feels_changed,
+                         sun_changed)) {
+    mask |= FACE_DIRTY_TOP_CENTER;
+  }
   return mask;
 }
 
@@ -471,19 +606,29 @@ void face_load(void) {
   if (!persist_exists(FACE_LEN_KEY)) return;
   int len = persist_read_int(FACE_LEN_KEY);
   if (len <= 0 || len > FACE_MAX_BYTES) return;
+  uint8_t *buf = malloc((size_t)len);
+  if (!buf) return;
   int off = 0;
   uint32_t key = FACE_DATA_KEY;
   while (off < len) {
     int n = len - off;
     if (n > FACE_CHUNK) n = FACE_CHUNK;
-    int got = persist_read_data(key, s_blob + off, (size_t)n);
-    if (got != n) return;
+    int got = persist_read_data(key, buf + off, (size_t)n);
+    if (got != n) {
+      free(buf);
+      return;
+    }
     key += 1;
     off += n;
   }
-  if (!unpack(&s_scratch, s_blob, len)) return;
-  s_face = s_scratch;
-  s_blob_len = len;
+  if (!validate_frame(buf, len)) {
+    free(buf);
+    return;
+  }
+  unpack_valid(&s_face, buf);
+  s_blob_hash = hash_blob(buf, len);
+  s_chart_hash = hash_chart(buf);
+  free(buf);
   if (!persist_exists(FACE_PREFS_KEY) && !persist_exists(FACE_TOP_KEY)) {
     s_top_center = s_face.top_center;
     s_top_left = s_face.top_left;
@@ -505,7 +650,7 @@ static int local_seconds(int hour_index) {
 
 static GSize text_size(const char *text, GFont font) {
   return graphics_text_layout_get_content_size(
-      text, font, GRect(0, 0, 160, 30), GTextOverflowModeWordWrap, GTextAlignmentLeft);
+      text, font, GRect(0, 0, 400, 30), GTextOverflowModeWordWrap, GTextAlignmentLeft);
 }
 
 static void draw_text(GContext *ctx, const char *text, GFont font, GRect box,
@@ -530,10 +675,12 @@ static void draw_halo_text(GContext *ctx, const Theme *t, const char *text, GFon
                            int x, int y, GSize size, GColor color) {
   static const int8_t OFFSETS[4][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
   GColor halo = backdrop_at(t, x + size.w / 2);
+  graphics_context_set_text_color(ctx, halo);
   int k;
   for (k = 0; k < 4; k++) {
-    draw_text(ctx, text, font, GRect(x + OFFSETS[k][0], y + OFFSETS[k][1], size.w, size.h),
-              GTextAlignmentLeft, halo);
+    graphics_draw_text(ctx, text, font,
+                       GRect(x + OFFSETS[k][0], y + OFFSETS[k][1], size.w, size.h),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   }
   draw_text(ctx, text, font, GRect(x, y, size.w, size.h), GTextAlignmentLeft, color);
 }
@@ -558,37 +705,35 @@ static void draw_fitted(GContext *ctx, const char *text, GFont font, GRect box,
 
 // A few columns of ordered dither, a quarter, then half, then three quarters filled, walking
 // from `x` in direction `dir` toward the solid band.
-static void draw_night_fade(GContext *ctx, const Theme *t, int x, int top, int bottom, int cols,
-                            int dir) {
+static void draw_night_fade_fb(GBitmap *fb, GRect fb_bounds, uint8_t color, int x, int top,
+                               int bottom, int cols, int dir) {
   if (cols <= 0) return;
-  GBitmap *fb = graphics_capture_frame_buffer(ctx);
-  if (fb) {
-    GRect fb_bounds = gbitmap_get_bounds(fb);
-    uint8_t color = t->sky_night.argb;
-    int y;
-    for (y = top; y < bottom; y++) {
-      if (y < fb_bounds.origin.y || y >= fb_bounds.origin.y + fb_bounds.size.h) continue;
-      GBitmapDataRowInfo info = gbitmap_get_data_row_info(fb, y);
-      int k;
-      for (k = 0; k < cols; k++) {
-        int cx = x + dir * k;
-        if (cx < info.min_x || cx > info.max_x) continue;
-        bool on;
-        if (k == 0) {
-          on = ((cx | y) & 1) == 0;
-        } else if (k == 1) {
-          on = ((cx + y) & 1) == 0;
-        } else {
-          on = ((cx & y) & 1) == 0;
-        }
-        if (on) info.data[cx] = color;
+  int y0 = top < fb_bounds.origin.y ? fb_bounds.origin.y : top;
+  int y1 = bottom > fb_bounds.origin.y + fb_bounds.size.h
+           ? fb_bounds.origin.y + fb_bounds.size.h : bottom;
+  int y;
+  for (y = y0; y < y1; y++) {
+    GBitmapDataRowInfo info = gbitmap_get_data_row_info(fb, y);
+    int k;
+    for (k = 0; k < cols; k++) {
+      int cx = x + dir * k;
+      if (cx < info.min_x || cx > info.max_x) continue;
+      bool on;
+      if (k == 0) {
+        on = ((cx | y) & 1) == 0;
+      } else if (k == 1) {
+        on = ((cx + y) & 1) == 0;
+      } else {
+        on = ((cx & y) & 1) == 0;
       }
+      if (on) info.data[cx] = color;
     }
-    graphics_release_frame_buffer(ctx, fb);
-    return;
   }
+}
+
+static void draw_night_fade_ctx(GContext *ctx, int x, int top, int bottom, int cols, int dir) {
+  if (cols <= 0) return;
   int k;
-  graphics_context_set_stroke_color(ctx, t->sky_night);
   for (k = 0; k < cols; k++) {
     int cx = x + dir * k;
     int y;
@@ -611,6 +756,7 @@ static void draw_night(GContext *ctx, const Theme *t) {
   int w = LAYOUT.plot.w;
   int top = LAYOUT.cloud.y;
   int bottom = LAYOUT.precip.y + LAYOUT.precip.h;
+  bool any_fade = false;
   int i = 0;
   while (i < n) {
     if (!s_face.hours[i].night) {
@@ -631,11 +777,41 @@ static void draw_night(GContext *ctx, const Theme *t) {
       if (fade_l + fade_r > x1 - x0) fade_l = fade_r = 0;
       fill_rect(ctx, LAYOUT.plot.x + x0 + fade_l, top, x1 - x0 - fade_l - fade_r, bottom - top,
                 t->sky_night);
-      draw_night_fade(ctx, t, LAYOUT.plot.x + x0, top, bottom, fade_l, 1);
-      draw_night_fade(ctx, t, LAYOUT.plot.x + x1 - 1, top, bottom, fade_r, -1);
+      if (fade_l || fade_r) any_fade = true;
     }
     i = j;
   }
+  if (!any_fade) return;
+
+  // Draw all dusk/dawn fade edges under a single framebuffer capture.
+  GBitmap *fb = graphics_capture_frame_buffer(ctx);
+  GRect fb_bounds = fb ? gbitmap_get_bounds(fb) : GRectZero;
+  uint8_t color = t->sky_night.argb;
+  if (!fb) graphics_context_set_stroke_color(ctx, t->sky_night);
+  i = 0;
+  while (i < n) {
+    if (!s_face.hours[i].night) {
+      i += 1;
+      continue;
+    }
+    int j = i;
+    while (j < n && s_face.hours[j].night) j += 1;
+    int x0 = column_x(i, n, w);
+    int x1 = column_x(j, n, w);
+    int fade_l = x0 > 0 ? NIGHT_FADE : 0;
+    int fade_r = x1 < w ? NIGHT_FADE : 0;
+    if (fade_l + fade_r <= x1 - x0) {
+      if (fb) {
+        draw_night_fade_fb(fb, fb_bounds, color, LAYOUT.plot.x + x0, top, bottom, fade_l, 1);
+        draw_night_fade_fb(fb, fb_bounds, color, LAYOUT.plot.x + x1 - 1, top, bottom, fade_r, -1);
+      } else {
+        draw_night_fade_ctx(ctx, LAYOUT.plot.x + x0, top, bottom, fade_l, 1);
+        draw_night_fade_ctx(ctx, LAYOUT.plot.x + x1 - 1, top, bottom, fade_r, -1);
+      }
+    }
+    i = j;
+  }
+  if (fb) graphics_release_frame_buffer(ctx, fb);
 }
 
 // Advances `*idx` monotonically as px walks left to right, giving O(w + n) interpolation.
@@ -776,17 +952,18 @@ static void draw_fronts(GContext *ctx, const Theme *t) {
       if (y0 < -1) y0 = -1;
       if (y1 > plot_h) y1 = plot_h;
       int y;
-      if (striped) {
-        for (y = y0 + 1; y < y1; y++) {
-          int sy = LAYOUT.plot.y + y;
-          if ((sy & 1) == 0 && rows[y].data && x >= rows[y].min_x && x <= rows[y].max_x) {
+      if (striped || (x & 1) != 0) {
+        // Every other screen row (`(LAYOUT.plot.y + y) & 1 == 0`).
+        y = y0 + 1;
+        if ((LAYOUT.plot.y + y) & 1) y += 1;
+        for (; y < y1; y += 2) {
+          if (rows[y].data && x >= rows[y].min_x && x <= rows[y].max_x) {
             rows[y].data[x] = color;
           }
         }
       } else {
         for (y = y0 + 1; y < y1; y++) {
-          int sy = LAYOUT.plot.y + y;
-          if ((x & sy & 1) == 0 && rows[y].data && x >= rows[y].min_x && x <= rows[y].max_x) {
+          if (rows[y].data && x >= rows[y].min_x && x <= rows[y].max_x) {
             rows[y].data[x] = color;
           }
         }
@@ -848,8 +1025,7 @@ static int thermal_band(int deg) {
 }
 
 // The line takes its color from how warm each stretch is (or, in mono, its width).
-static void set_thermal_stroke(GContext *ctx, const Theme *t, int deg) {
-  int band = thermal_band(deg);
+static void set_thermal_stroke_band(GContext *ctx, const Theme *t, int band) {
   graphics_context_set_stroke_color(ctx, t->thermal[band]);
   if (t->thermal_width) {
     graphics_context_set_stroke_width(ctx, band == 0 ? 2 : (band >= 3 ? 4 : 3));
@@ -863,8 +1039,13 @@ static void draw_line(GContext *ctx, const Theme *t) {
   int i;
   if (n < 2) return;
   graphics_context_set_antialiased(ctx, true);
+  int prev_band = -1;
   for (i = 0; i < n - 1; i++) {
-    set_thermal_stroke(ctx, t, (s_face.hours[i].deg + s_face.hours[i + 1].deg) / 2);
+    int band = thermal_band((s_face.hours[i].deg + s_face.hours[i + 1].deg) / 2);
+    if (band != prev_band) {
+      set_thermal_stroke_band(ctx, t, band);
+      prev_band = band;
+    }
     graphics_draw_line(ctx,
                        GPoint(LAYOUT.plot.x + s_col_mid[i], LAYOUT.plot.y + s_face.hours[i].temp_y),
                        GPoint(LAYOUT.plot.x + s_col_mid[i + 1], LAYOUT.plot.y + s_face.hours[i + 1].temp_y));
@@ -1404,6 +1585,9 @@ void face_init(void) {
 #else
   s_time_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_TIME_72));
 #endif
+  GFont small = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
+  s_am_size = text_size("AM", small);
+  s_pm_size = text_size("PM", small);
   s_chart_cache = gbitmap_create_blank(GSize(CHART_W, CHART_H), GBitmapFormat8Bit);
   s_chart_cache_valid = false;
   s_last_24h = clock_is_24h_style();
@@ -1417,22 +1601,27 @@ void face_deinit(void) {
   s_time_font = NULL;
 }
 
-static void draw_time_at(GContext *ctx, const Theme *t, struct tm *local, int box_y) {
+static void draw_time_at(GContext *ctx, const Theme *t, struct tm *local, int box_y, bool h24) {
   char text[8];
   const char *ampm = NULL;
-  if (clock_is_24h_style()) {
+  GSize am_size = GSizeZero;
+  if (h24) {
     snprintf(text, sizeof(text), "%02d:%02d", local->tm_hour, local->tm_min);
   } else {
     int hour = local->tm_hour % 12;
     if (hour == 0) hour = 12;
     snprintf(text, sizeof(text), "%d:%02d", hour, local->tm_min);
-    ampm = local->tm_hour < 12 ? "AM" : "PM";
+    if (local->tm_hour < 12) {
+      ampm = "AM";
+      am_size = s_am_size;
+    } else {
+      ampm = "PM";
+      am_size = s_pm_size;
+    }
   }
   GFont time_font = s_time_font ? s_time_font : fonts_get_system_font(FONT_KEY_LECO_42_NUMBERS);
-  GFont small = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
   GSize time_size = graphics_text_layout_get_content_size(
       text, time_font, GRect(0, 0, 300, 100), GTextOverflowModeWordWrap, GTextAlignmentLeft);
-  GSize am_size = ampm ? text_size(ampm, small) : GSizeZero;
   int gap = ampm ? 3 : 0;
   // Center the digits; AM or PM hangs off to the right without pushing them over, when it fits.
   int x = LAYOUT.time.x + (LAYOUT.time.w - time_size.w) / 2;
@@ -1444,6 +1633,7 @@ static void draw_time_at(GContext *ctx, const Theme *t, struct tm *local, int bo
   draw_text(ctx, text, time_font, GRect(x, y, time_size.w + 4, time_size.h + 4), GTextAlignmentLeft,
             t->text);
   if (ampm) {
+    GFont small = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
     draw_text(ctx, ampm, small,
               GRect(x + time_size.w + gap, box_y + LAYOUT.time.h - am_size.h - 6,
                     am_size.w, am_size.h),
@@ -1798,6 +1988,10 @@ bool face_needs_refresh(time_t now, uint32_t grace_sec) {
   return age < -600 || age >= interval;
 }
 
+static bool slot_uses_hour(uint8_t slot) {
+  return slot == SLOT_WIND || slot == SLOT_HUMIDITY || slot == SLOT_UV;
+}
+
 static bool slot_needs_tick(uint8_t slot, bool hour_changed, bool feels_changed, bool sun_changed,
                             bool steps_changed) {
   switch (slot) {
@@ -1838,9 +2032,15 @@ uint8_t face_tick_dirty(time_t now, TimeUnits units_changed) {
       mask |= FACE_DIRTY_CHART;
       if ((px < 0) != (s_last_now_px < 0)) mask |= FACE_DIRTY_META;
     }
-    hour_changed = hour_now(now) != s_last_hour_now;
-    feels_changed = feels_now(now) != s_last_feels_now;
-    sun_changed = next_sun_index(now) != s_last_sun_idx;
+    if (slot_uses_hour(s_top_left) || slot_uses_hour(s_top_center)) {
+      hour_changed = hour_now(now) != s_last_hour_now;
+    }
+    if (s_top_left == SLOT_FEELS || s_top_center == SLOT_FEELS) {
+      feels_changed = feels_now(now) != s_last_feels_now;
+    }
+    if (s_top_left == SLOT_SUN || s_top_center == SLOT_SUN) {
+      sun_changed = next_sun_index(now) != s_last_sun_idx;
+    }
   }
   bool steps_changed = false;
   if (s_top_left == SLOT_STEPS || s_top_center == SLOT_STEPS) {
@@ -1878,7 +2078,7 @@ void face_mark_dirty(uint8_t mask) {
 }
 
 static void draw_quick_view(GContext *ctx, const Theme *t, GRect area, struct tm *local,
-                            time_t now) {
+                            time_t now, bool h24) {
   fill_rect(ctx, area.origin.x, area.origin.y, area.size.w, area.size.h, t->bg);
   draw_top_slot(ctx, t, LAYOUT.steps, s_top_left, now);
   draw_top_slot(ctx, t, LAYOUT.windnow, s_top_center, now);
@@ -1889,7 +2089,7 @@ static void draw_quick_view(GContext *ctx, const Theme *t, GRect area, struct tm
   int time_y = top_y + (avail_h - block_h) / 2;
   if (time_y < top_y) time_y = top_y;
   int meta_y = time_y + LAYOUT.time.h + 4;
-  draw_time_at(ctx, t, local, time_y);
+  draw_time_at(ctx, t, local, time_y, h24);
   if (meta_y + LAYOUT.meta.h <= area.origin.y + area.size.h + 2) {
     draw_meta_at(ctx, t, local, now, meta_y, true);
   }
@@ -1900,8 +2100,14 @@ static void draw_quick_view(GContext *ctx, const Theme *t, GRect area, struct tm
 #endif
 }
 
+static void record_slot_state(time_t now, uint8_t slot) {
+  if (slot_uses_hour(slot)) s_last_hour_now = hour_now(now);
+  if (slot == SLOT_FEELS) s_last_feels_now = feels_now(now);
+  if (slot == SLOT_SUN) s_last_sun_idx = next_sun_index(now);
+}
+
 void face_paint(Layer *layer, GContext *ctx) {
-  Theme t = theme();
+  const Theme *t = current_theme();
   GRect bounds = layer_get_bounds(layer);
   GRect unobstructed = layer_get_unobstructed_bounds(layer);
   bool qv = unobstructed.size.h < bounds.size.h;
@@ -1915,10 +2121,9 @@ void face_paint(Layer *layer, GContext *ctx) {
 
   if (qv) {
     s_quick_view = true;
-    draw_quick_view(ctx, &t, unobstructed, &local, now);
-    s_last_hour_now = hour_now(now);
-    s_last_feels_now = feels_now(now);
-    s_last_sun_idx = next_sun_index(now);
+    draw_quick_view(ctx, t, unobstructed, &local, now, h24);
+    record_slot_state(now, s_top_left);
+    record_slot_state(now, s_top_center);
     s_last_24h = h24;
     return;
   }
@@ -1929,54 +2134,51 @@ void face_paint(Layer *layer, GContext *ctx) {
   s_quick_view = false;
   if (full) {
     dirty = FACE_DIRTY_ALL;
-    fill_rect(ctx, bounds.origin.x, bounds.origin.y, bounds.size.w, bounds.size.h, t.bg);
+    fill_rect(ctx, bounds.origin.x, bounds.origin.y, bounds.size.w, bounds.size.h, t->bg);
   }
   if (dirty & FACE_DIRTY_CHART) {
     if (s_face.ok) {
-      draw_chart(ctx, &t, now, full);
+      draw_chart(ctx, t, now, full);
     } else {
-      if (!full) fill_rect(ctx, CHART_X, CHART_Y, CHART_W, CHART_H, t.bg);
-      draw_waiting(ctx, &t);
+      if (!full) fill_rect(ctx, CHART_X, CHART_Y, CHART_W, CHART_H, t->bg);
+      draw_waiting(ctx, t);
     }
     s_last_now_px = now_px(now);
     s_last_temp_now = temp_now(now, &s_last_temp_stale);
   }
   if (dirty & FACE_DIRTY_TIME) {
-    if (!full) fill_rect(ctx, TIME_CLEAR_X, TIME_CLEAR_Y, TIME_CLEAR_W, TIME_CLEAR_H, t.bg);
-    draw_time_at(ctx, &t, &local, LAYOUT.time.y);
+    if (!full) fill_rect(ctx, TIME_CLEAR_X, TIME_CLEAR_Y, TIME_CLEAR_W, TIME_CLEAR_H, t->bg);
+    draw_time_at(ctx, t, &local, LAYOUT.time.y, h24);
   }
   if (dirty & FACE_DIRTY_META) {
-    if (!full) fill_rect(ctx, LAYOUT.meta.x, LAYOUT.meta.y, LAYOUT.meta.w, LAYOUT.meta.h, t.bg);
-    draw_meta_at(ctx, &t, &local, now, LAYOUT.meta.y, false);
+    if (!full) fill_rect(ctx, LAYOUT.meta.x, LAYOUT.meta.y, LAYOUT.meta.w, LAYOUT.meta.h, t->bg);
+    draw_meta_at(ctx, t, &local, now, LAYOUT.meta.y, false);
   }
   if (dirty & FACE_DIRTY_STEPS) {
     if (!full) {
-      fill_rect(ctx, LAYOUT.steps.x, LAYOUT.steps.y - 1, LAYOUT.steps.w, LAYOUT.steps.h + 2, t.bg);
+      fill_rect(ctx, LAYOUT.steps.x, LAYOUT.steps.y - 1, LAYOUT.steps.w, LAYOUT.steps.h + 2, t->bg);
     }
-    draw_top_slot(ctx, &t, LAYOUT.steps, s_top_left, now);
+    draw_top_slot(ctx, t, LAYOUT.steps, s_top_left, now);
+    record_slot_state(now, s_top_left);
   }
   if (dirty & FACE_DIRTY_BATTERY) {
     if (!full) {
       fill_rect(ctx, LAYOUT.battery.x, LAYOUT.battery.y - 1, LAYOUT.battery.w, LAYOUT.battery.h + 2,
-                t.bg);
+                t->bg);
     }
-    draw_battery(ctx, &t);
+    draw_battery(ctx, t);
   }
   if (dirty & FACE_DIRTY_TOP_CENTER) {
     if (!full) {
       fill_rect(ctx, LAYOUT.windnow.x, LAYOUT.windnow.y - 1, LAYOUT.windnow.w, LAYOUT.windnow.h + 2,
-                t.bg);
+                t->bg);
     }
-    draw_top_slot(ctx, &t, LAYOUT.windnow, s_top_center, now);
-  }
-  if (dirty & (FACE_DIRTY_STEPS | FACE_DIRTY_TOP_CENTER)) {
-    s_last_hour_now = hour_now(now);
-    s_last_feels_now = feels_now(now);
-    s_last_sun_idx = next_sun_index(now);
+    draw_top_slot(ctx, t, LAYOUT.windnow, s_top_center, now);
+    record_slot_state(now, s_top_center);
   }
   if (dirty & FACE_DIRTY_BT) {
     int h = LAYOUT.bt_r + 2;
-    if (!full) fill_rect(ctx, LAYOUT.bt_x - h, LAYOUT.bt_y - h, 2 * h + 1, 2 * h + 1, t.bg);
+    if (!full) fill_rect(ctx, LAYOUT.bt_x - h, LAYOUT.bt_y - h, 2 * h + 1, 2 * h + 1, t->bg);
     draw_bluetooth_at(ctx, LAYOUT.bt_x, LAYOUT.bt_y);
   }
   s_last_24h = h24;

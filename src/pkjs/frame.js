@@ -223,7 +223,7 @@ function frontBands(ordered, byTime, useFeels) {
   return bands;
 }
 
-function collectSunEvents(days, nowUnix) {
+function collectSunEvents(days, startUnix) {
   var events = [];
   var i;
   for (i = 0; i < days.length; i++) {
@@ -233,7 +233,7 @@ function collectSunEvents(days, nowUnix) {
   events.sort(function(a, b) { return a.time - b.time; });
   var out = [];
   for (i = 0; i < events.length && out.length < MAX_SUNS; i++) {
-    if (events[i].time >= nowUnix - 3600) {
+    if (events[i].time >= startUnix) {
       out.push(((events[i].time >>> 0) & 0xFFFFFFFE) | (events[i].sunrise ? 1 : 0));
     }
   }
@@ -543,7 +543,7 @@ function buildFrame(forecastValue, settings, platform, nowUnix) {
     currentFeels = feelsByte(nearestHour(selected, nowUnix).apparentC, unit);
   }
 
-  var sunEvents = collectSunEvents(daily, nowUnix);
+  var sunEvents = collectSunEvents(daily, localMidnight(nowUnix, offset));
   var place = forecast.clipPlace(forecastValue.place || '');
   var size = HEADER_BYTES + n * HOUR_BYTES + dayRecs.length * DAY_BYTES + sunEvents.length * 4;
   var bytes = new Uint8Array(size);
