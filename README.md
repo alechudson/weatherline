@@ -1,8 +1,8 @@
 # Weatherline
 
-Weatherline is a watchface for Pebble Time 2 (emery) and Pebble Round 2 (gabbro). It draws an hour-by-hour forecast with the time, the place, today's steps, the battery, and the Bluetooth state.
+Weatherline is a watchface for the entire Pebble lineup: Pebble and Pebble Steel (aplite), Pebble Time and Time Steel (basalt), Pebble Time Round (chalk), Pebble 2 (diorite), Pebble Time 2 (emery), Pebble 2 Duo (flint), and Pebble Round 2 (gabbro). It draws an hour-by-hour forecast with the time, the place, today's steps (on watches with Pebble Health), the battery, and the Bluetooth state.
 
-Both watches share one centered layout with the time near the bottom: steps, the current wind and the battery along the top, then the chart. On Time 2 a large time comes next, with the date and the place under it; on Round 2 the date and the place sit above the time, where the round screen is still wide enough for them.
+Every watch shares one centered layout with the time near the bottom: steps, the current wind and the battery along the top, then the chart. On rectangular screens a large time comes next, with the date and the place under it; on round screens (Time Round and Round 2) the date and the place sit above the time, where the circle is still wide enough for them.
 
 The line is the face. Its color follows the temperature: white when mild, cyan when cool and blue below freezing, orange when warm and coral when hot (darker tones in the light theme; in Mono the line grows thicker as it warms instead). An orange ring marks now, and the current temperature rides the line beside it in a small tag filled with the line's color there. The tag sits above the ring, or below or beside it when a day label is in the way.
 
@@ -25,7 +25,9 @@ The top row shows today's steps, the current wind as a barb and a speed (mph wit
 
 ## The screen
 
-Both watches have a reflective color screen: it is lit by the room or the sun, which keeps it readable outdoors and lets it stay on all day, but it shows colors much softer than a phone does. Pale tints land almost on white and oranges turn peach, so every color on the face was chosen by how it looks after the SDK's panel color correction (`pebble screenshot` applies it by default), not by its nominal value. Shading fills three pixels in four so it keeps its color, the temperature line is 3 pixels wide, and the now line is solid. Light reads best in daylight; Dark suits dim rooms and the backlight.
+Color Pebble watches have a reflective 64-color screen: it is lit by the room or the sun, which keeps it readable outdoors and lets it stay on all day, but it shows colors much softer than a phone does. Pale tints land almost on white and oranges turn peach, so every color on the face was chosen by how it looks after the SDK's panel color correction (`pebble screenshot` applies it by default), not by its nominal value. Shading fills three pixels in four so it keeps its color, the temperature line is 3 pixels wide, and the now line is solid. Light reads best in daylight; Dark suits dim rooms and the backlight.
+
+Black-and-white watches (aplite, diorite, and flint) render in high-contrast 1-bit Dark or Light palettes using thermal line width, a night bar under the chart, checkerboard and horizontal-line front patterns, stippled wind shading, and a dotted now hairline.
 
 ## Build
 
@@ -52,7 +54,12 @@ The watch layout lives in `src/pkjs/frame.js`. After changing it, regenerate the
 Install on an emulator with:
 
 ```
+pebble install --emulator aplite
+pebble install --emulator basalt
+pebble install --emulator chalk
+pebble install --emulator diorite
 pebble install --emulator emery
+pebble install --emulator flint
 pebble install --emulator gabbro
 ```
 

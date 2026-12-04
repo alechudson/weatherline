@@ -52,12 +52,47 @@ function packPrefs(st) {
   return (center & 0x0F) | ((left & 0x0F) << 4) | bt;
 }
 
-// Both watches use the same centered stack, with the time near the bottom: steps, the current
-// wind and battery along the top, a sky lane, the chart (which carries the current
-// temperature on its line), wind and precipitation. On emery the time comes next with the date
-// and place under it; on gabbro the date and place sit above the time, where the round screen
-// is still wide enough for them.
+// Every watch uses the same centered stack, with the time near the bottom: top-left,
+// top-center and battery along the top, a sky lane, the chart (which carries the current
+// temperature on its line), wind and precipitation. On rectangular screens the time comes
+// next with the date and place under it; on round screens (chalk and gabbro) the date and
+// place sit above the time, where the circle is still wide enough for them.
+//
+// The 144x168 rectangular watches (aplite, basalt, diorite, flint) share one geometry.
+var RECT_144 = {
+  steps: {x: 2, y: 0, w: 44, h: 15},
+  windnow: {x: 46, y: 0, w: 48, h: 15},
+  battery: {x: 94, y: 0, w: 48, h: 15},
+  cloud: {x: 5, y: 17, w: 134, h: 12},
+  plot: {x: 5, y: 30, w: 134, h: 56},
+  wind: {x: 5, y: 87, w: 134, h: 12},
+  precip: {x: 5, y: 100, w: 134, h: 12},
+  time: {x: 0, y: 117, w: 144, h: 34},
+  meta: {x: 4, y: 153, w: 136, h: 15},
+  bluetooth: {x: 11, y: 134, r: 4},
+  inset: 11,
+  frontMaxPx: 9
+};
+
 var LAYOUTS = {
+  aplite: RECT_144,
+  basalt: RECT_144,
+  diorite: RECT_144,
+  flint: RECT_144,
+  chalk: {
+    steps: {x: 37, y: 23, w: 30, h: 14},
+    windnow: {x: 67, y: 23, w: 36, h: 14},
+    battery: {x: 103, y: 23, w: 40, h: 14},
+    cloud: {x: 22, y: 38, w: 136, h: 11},
+    plot: {x: 22, y: 50, w: 136, h: 47},
+    wind: {x: 22, y: 98, w: 136, h: 11},
+    precip: {x: 22, y: 110, w: 136, h: 11},
+    meta: {x: 26, y: 123, w: 128, h: 15},
+    time: {x: 45, y: 139, w: 90, h: 24},
+    bluetooth: {x: 90, y: 11, r: 3},
+    inset: 10,
+    frontMaxPx: 8
+  },
   emery: {
     steps: {x: 10, y: 1, w: 60, h: 16},
     windnow: {x: 70, y: 1, w: 60, h: 16},
@@ -88,6 +123,37 @@ var LAYOUTS = {
     inset: 11
   }
 };
+
+// Frame header byte 1 and watch REQUEST codes identify layout geometry:
+// 1 = emery (200x228), 2 = gabbro (260x260), 3 = 144x168 rect (aplite/basalt/diorite/flint),
+// 4 = chalk (180x180).
+var PLATFORM_CODES = {
+  emery: 1,
+  gabbro: 2,
+  aplite: 3,
+  basalt: 3,
+  diorite: 3,
+  flint: 3,
+  chalk: 4
+};
+
+var CODE_PLATFORMS = {
+  1: 'emery',
+  2: 'gabbro',
+  3: 'basalt',
+  4: 'chalk'
+};
+
+function platformCode(platform) {
+  if (typeof platform === 'string' && Object.prototype.hasOwnProperty.call(PLATFORM_CODES, platform)) {
+    return PLATFORM_CODES[platform];
+  }
+  return 0;
+}
+
+function platformName(code) {
+  return Object.prototype.hasOwnProperty.call(CODE_PLATFORMS, code) ? CODE_PLATFORMS[code] : null;
+}
 
 function isNum(value) {
   return typeof value === 'number' && isFinite(value);
@@ -178,11 +244,12 @@ var FRONT_MAX_PX = 12;
 // colder, and on the line itself where there is no sustained change, so the watch tapers the
 // band to a point there. The edge is held to the rows the line itself can reach, so the band
 // never runs into the day labels. NO_ROW when yesterday is unknown.
-function frontRow(lineY, bandC, plotH, inset) {
+function frontRow(lineY, bandC, plotH, inset, maxPx) {
   if (!isNum(bandC)) return NO_ROW;
   var size = Math.abs(bandC);
   var fade = Math.max(0, Math.min(1, (size - FRONT_START_C) / (FRONT_FULL_C - FRONT_START_C)));
-  var px = Math.min(FRONT_MAX_PX, Math.round(size * FRONT_PX_PER_C * fade));
+  var cap = isNum(maxPx) ? maxPx : FRONT_MAX_PX;
+  var px = Math.min(cap, Math.round(size * FRONT_PX_PER_C * fade));
   var y = bandC > 0 ? lineY + px : lineY - px;
   var top = Math.min(inset, lineY);
   var bottom = Math.max(plotH - 1 - inset, lineY);
@@ -478,7 +545,7 @@ function buildFrame(forecastValue, settings, platform, nowUnix) {
     var lineY = tempY(tenths(hTemp, unit), lo, hi, plotH, layout.inset || 0);
     hourRecs.push({
       tempY: lineY,
-      prevY: frontRow(lineY, bands[hour.time], plotH, layout.inset || 0),
+      prevY: frontRow(lineY, bands[hour.time], plotH, layout.inset || 0, layout.frontMaxPx),
       night: hour.isDay === 1 ? 0 : 1,
       rainH: barPx(hour.rainMm, 4, 0.1, laneH),
       snowH: barPx(hour.snowCm, 1, 0.05, laneH),
@@ -549,7 +616,7 @@ function buildFrame(forecastValue, settings, platform, nowUnix) {
   var bytes = new Uint8Array(size);
   var o = 0;
   o = putU8(bytes, o, VERSION);
-  o = putU8(bytes, o, platform === 'gabbro' ? 2 : 1);
+  o = putU8(bytes, o, platformCode(platform));
   // Low bits: 1 for F, 2 for C. High bits: theme, Bluetooth disconnect alert, feels-like line.
   var themeFlag = settings.theme === 'light' ? LIGHT_FLAG : (settings.theme === 'mono' ? MONO_FLAG : 0);
   var btFlag = settings.btAlert ? BT_ALERT_FLAG : 0;
@@ -669,7 +736,7 @@ function unpackFrame(bytes) {
   var unitByte = bytes[2];
   return {
     version: bytes[0],
-    platform: bytes[1] === 2 ? 'gabbro' : 'emery',
+    platform: platformName(bytes[1]) || 'emery',
     unit: (unitByte & 15) === 2 ? 'C' : 'F',
     theme: unitByte & LIGHT_FLAG ? 'light' : (unitByte & MONO_FLAG ? 'mono' : 'dark'),
     btAlert: (unitByte & BT_ALERT_FLAG) !== 0,
@@ -697,6 +764,8 @@ function unpackFrame(bytes) {
 module.exports = {
   version: VERSION,
   layouts: LAYOUTS,
+  platformCode: platformCode,
+  platformName: platformName,
   slotCode: slotCode,
   packPrefs: packPrefs,
   columnBox: columnBox,

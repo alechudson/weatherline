@@ -527,3 +527,40 @@ test('saving settings preserves remaining refresh time and triggers immediately 
   await settle();
   assert.equal(app.requests.length, 3, 'triggered immediate refresh when shortened below elapsed');
 });
+
+test('every Pebble platform in the lineup is recognized by watchInfo, model name, or REQUEST code', async function(t) {
+  var realNow = Date.now;
+  Date.now = function() { return NOW_MS; };
+  t.after(function() { Date.now = realNow; });
+
+  var cases = [
+    {watchInfo: {platform: 'aplite'}, expectCode: 3},
+    {watchInfo: {platform: 'basalt'}, expectCode: 3},
+    {watchInfo: {platform: 'diorite'}, expectCode: 3},
+    {watchInfo: {platform: 'flint'}, expectCode: 3},
+    {watchInfo: {platform: 'chalk'}, expectCode: 4},
+    {watchInfo: {platform: 'emery'}, expectCode: 1},
+    {watchInfo: {platform: 'gabbro'}, expectCode: 2},
+    {watchInfo: {model: 'pebble_time_round_silver_20mm'}, expectCode: 4},
+    {watchInfo: {model: 'pebble_2_hr_black'}, expectCode: 3},
+    {watchInfo: {model: 'pebble_steel_silver'}, expectCode: 3},
+    {watchInfo: null, request: 3, expectCode: 3},
+    {watchInfo: null, request: 4, expectCode: 4}
+  ];
+
+  for (var i = 0; i < cases.length; i++) {
+    var c = cases[i];
+    var app = boot({watchInfo: c.watchInfo});
+    if (c.request) {
+      app.listeners.appmessage({payload: {REQUEST: c.request}});
+    } else {
+      app.listeners.ready();
+    }
+    await settle();
+    await settle();
+    answer(app.requests[0], forecastBody());
+    assert.equal(app.sent.length, 1, 'case ' + i + ' sent a frame');
+    assert.equal(app.sent[0][10000][1], c.expectCode, 'case ' + i + ' layout code');
+    app.restore();
+  }
+});

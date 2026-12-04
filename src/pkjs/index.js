@@ -14,7 +14,7 @@ var busySince = 0;
 var PLATFORM_KEY = 'weatherline.platform';
 var CHECKED_KEY = 'weatherline.checkedAt';
 var SENT_HASH_KEY = 'weatherline.lastSentHash';
-var PLATFORM_CODES = {1: 'emery', 2: 'gabbro'};
+var PLATFORM_CODES = {1: 'emery', 2: 'gabbro', 3: 'basalt', 4: 'chalk'};
 var REQUEST_NEED_FRAME = 0x80;
 var MAX_SEND_RETRIES = 3;
 
@@ -74,6 +74,27 @@ function nowUnix() {
   return Math.floor(Date.now() / 1000);
 }
 
+function knownPlatform(name) {
+  if (!name) return null;
+  var p = String(name).toLowerCase();
+  return Object.prototype.hasOwnProperty.call(frame.layouts, p) ? p : null;
+}
+
+function platformFromModel(model) {
+  if (!model) return null;
+  var m = String(model).toLowerCase();
+  if (m.indexOf('gabbro') >= 0 || m.indexOf('round_2') >= 0) return 'gabbro';
+  if (m.indexOf('emery') >= 0 || m.indexOf('time_2') >= 0) return 'emery';
+  if (m.indexOf('chalk') >= 0 || m.indexOf('time_round') >= 0) return 'chalk';
+  if (m.indexOf('flint') >= 0 || m.indexOf('2_duo') >= 0) return 'flint';
+  if (m.indexOf('diorite') >= 0 || m.indexOf('pebble_2') >= 0) return 'diorite';
+  if (m.indexOf('basalt') >= 0 || m.indexOf('pebble_time') >= 0) return 'basalt';
+  if (m.indexOf('aplite') >= 0 || m.indexOf('pebble_steel') >= 0 || m.indexOf('pebble_') === 0) {
+    return 'aplite';
+  }
+  return null;
+}
+
 function watchPlatform() {
   var info = null;
   try {
@@ -82,15 +103,13 @@ function watchPlatform() {
     info = null;
   }
   if (info) {
-    var platform = info.platform ? String(info.platform).toLowerCase() : '';
-    if (platform === 'emery' || platform === 'gabbro') return platform;
-    var model = info.model ? String(info.model).toLowerCase() : '';
-    if (model.indexOf('gabbro') >= 0) return 'gabbro';
-    if (model.indexOf('emery') >= 0) return 'emery';
+    var platform = knownPlatform(info.platform);
+    if (platform) return platform;
+    var byModel = platformFromModel(info.model);
+    if (byModel) return byModel;
   }
   // The watch names its own platform when it asks for a refresh.
-  var told = localStorage.getItem(PLATFORM_KEY);
-  return told === 'emery' || told === 'gabbro' ? told : null;
+  return knownPlatform(localStorage.getItem(PLATFORM_KEY));
 }
 
 function geolocate(highAccuracy) {
