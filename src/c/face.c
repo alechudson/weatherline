@@ -40,20 +40,30 @@
 #define SLOT_OFF 7
 #define SLOT_COUNT 8
 
+#if defined(PBL_PLATFORM_EMERY) || defined(PBL_PLATFORM_GABBRO)
+#define FACE_LARGE_SCREEN 1
+#else
+#define FACE_LARGE_SCREEN 0
+#endif
+
 #if defined(PBL_ROUND)
-#define FACE_PLATFORM 2
 #define TIME_CLEAR_X (LAYOUT.time.x)
 #define TIME_CLEAR_Y (LAYOUT.time.y)
 #define TIME_CLEAR_W (LAYOUT.time.w)
 #define TIME_CLEAR_H (LAYOUT.time.h + 2)
-#else
-#define FACE_PLATFORM 1
+#elif defined(PBL_PLATFORM_EMERY)
 // Leaves x < 22 untouched so the Bluetooth rune on the left edge never overlaps the time clear,
 // and clears through y = 205 (above LAYOUT.meta.y = 206) so FONT_TIME_72's bottom row is erased.
 #define TIME_CLEAR_X 22
 #define TIME_CLEAR_Y (LAYOUT.time.y - 1)
 #define TIME_CLEAR_W (200 - TIME_CLEAR_X)
 #define TIME_CLEAR_H (LAYOUT.time.h + 4)
+#else
+// 144x168 rectangular screens: leaves x < 20 untouched for the left-edge Bluetooth rune.
+#define TIME_CLEAR_X 20
+#define TIME_CLEAR_Y (LAYOUT.time.y)
+#define TIME_CLEAR_W (144 - TIME_CLEAR_X)
+#define TIME_CLEAR_H (LAYOUT.time.h + 2)
 #endif
 
 // Chart bounding box including the 5px radius of the now ring at the left/right edges
@@ -63,20 +73,21 @@
 #define CHART_W (LAYOUT.plot.w + 10)
 #define CHART_H (LAYOUT.precip.y + LAYOUT.precip.h + 2 - LAYOUT.cloud.y)
 
+// Keep cloud_h and wind_h as plain bytes so field_at_step() can stride across them.
 typedef struct {
-  uint8_t temp_y;
-  uint8_t night;
-  uint8_t rain_h;
-  uint8_t snow_h;
-  uint8_t cloud_h;
+  uint8_t temp_y : 7;
+  uint8_t night : 1;
   uint8_t prev_y;
+  uint8_t cloud_h;
   uint8_t wind_h;
-  uint8_t wind_dir;
+  uint8_t rain_h : 4;
+  uint8_t snow_h : 4;
+  uint8_t wind_dir : 4;
+  uint8_t uv : 4;
   int8_t deg;
   int8_t feels_deg;
   uint8_t wind_speed;
   uint8_t humidity;
-  uint8_t uv;
 } FaceHour;
 
 typedef struct {
@@ -189,18 +200,95 @@ static int s_last_feels_now = FACE_NO_FEELS;
 static int s_last_hour_now = -2;
 static int s_last_sun_idx = -2;
 static int s_last_steps = -2;
+#if defined(PBL_HEALTH)
 static bool s_health_checked = false;
 static bool s_health_avail = false;
+#endif
 static uint8_t s_last_charge_pct = 255;
 static bool s_last_charging = false;
 static int8_t s_last_bt = -1;
 static bool s_last_24h = false;
+#if !defined(PBL_PLATFORM_APLITE)
 static bool s_quick_view = false;
+#endif
+
+uint8_t face_platform_code(void) {
+  return FACE_PLATFORM;
+}
 
 static const char *WEEKDAYS[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
 
 #define COLOR_DEF(name) {.argb = GColor##name##ARGB8}
 
+#if defined(PBL_BW)
+// 1-bit black-and-white displays (aplite, diorite, flint) support Dark (also used for Mono)
+// and Light. Both use thermal line width, a night bar below the chart, and patterned fronts
+// so every element stays crisp without color.
+static const Theme THEMES[2] = {
+  // 0: Dark / Mono.
+  {
+    .bg = COLOR_DEF(Black),
+    .text = COLOR_DEF(White),
+    .muted = COLOR_DEF(White),
+    .grid = COLOR_DEF(White),
+    .warmer = COLOR_DEF(White),
+    .colder = COLOR_DEF(White),
+    .rain = COLOR_DEF(White),
+    .snow = COLOR_DEF(White),
+    .now = COLOR_DEF(White),
+    .sky_cloud = COLOR_DEF(LightGray),
+    .sky_night = COLOR_DEF(White),
+    .cloud_rim = COLOR_DEF(White),
+    .wind = COLOR_DEF(White),
+    .wind_barb = COLOR_DEF(White),
+    .accent = COLOR_DEF(White),
+    .thermal = {
+      COLOR_DEF(White),
+      COLOR_DEF(White),
+      COLOR_DEF(White),
+      COLOR_DEF(White),
+      COLOR_DEF(White),
+    },
+    .striped_colder = true,
+    .thermal_width = true,
+    .night_bar = true,
+  },
+  // 1: Light.
+  {
+    .bg = COLOR_DEF(White),
+    .text = COLOR_DEF(Black),
+    .muted = COLOR_DEF(Black),
+    .grid = COLOR_DEF(Black),
+    .warmer = COLOR_DEF(Black),
+    .colder = COLOR_DEF(Black),
+    .rain = COLOR_DEF(Black),
+    .snow = COLOR_DEF(Black),
+    .now = COLOR_DEF(Black),
+    .sky_cloud = COLOR_DEF(LightGray),
+    .sky_night = COLOR_DEF(Black),
+    .cloud_rim = COLOR_DEF(Black),
+    .wind = COLOR_DEF(Black),
+    .wind_barb = COLOR_DEF(Black),
+    .accent = COLOR_DEF(Black),
+    .thermal = {
+      COLOR_DEF(Black),
+      COLOR_DEF(Black),
+      COLOR_DEF(Black),
+      COLOR_DEF(Black),
+      COLOR_DEF(Black),
+    },
+    .striped_colder = true,
+    .thermal_width = true,
+    .night_bar = true,
+  },
+};
+
+#undef COLOR_DEF
+
+static const Theme *current_theme(void) {
+  return s_face.light ? &THEMES[1] : &THEMES[0];
+}
+#else
 // One palette per theme: grays for clouds and wind, a warm and a cool tone for warmer and
 // colder than yesterday, blue for water, a quiet band for night, a ramp for the line that
 // tints only toward hot and freezing, and one orange accent. The watch's reflective panel
@@ -303,6 +391,7 @@ static const Theme *current_theme(void) {
   if (s_face.light) return &THEMES[1];
   return &THEMES[0];
 }
+#endif
 
 static uint32_t read_u32(const uint8_t *p) {
   return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
@@ -701,6 +790,7 @@ static void draw_fitted(GContext *ctx, const char *text, GFont font, GRect box,
 // ---- Chart ----
 
 // Night hours get a dark backdrop that runs from the sky lane down through the rain lane.
+#if defined(PBL_COLOR)
 #define NIGHT_FADE 3
 
 // A few columns of ordered dither, a quarter, then half, then three quarters filled, walking
@@ -750,13 +840,16 @@ static void draw_night_fade_ctx(GContext *ctx, int x, int top, int bottom, int c
     }
   }
 }
+#endif
 
 static void draw_night(GContext *ctx, const Theme *t) {
   int n = s_face.hour_count;
   int w = LAYOUT.plot.w;
-  int top = LAYOUT.cloud.y;
   int bottom = LAYOUT.precip.y + LAYOUT.precip.h;
+#if defined(PBL_COLOR)
+  int top = LAYOUT.cloud.y;
   bool any_fade = false;
+#endif
   int i = 0;
   while (i < n) {
     if (!s_face.hours[i].night) {
@@ -770,6 +863,7 @@ static void draw_night(GContext *ctx, const Theme *t) {
     if (t->night_bar) {
       fill_rect(ctx, LAYOUT.plot.x + x0, bottom, x1 - x0, 2, t->sky_night);
     } else {
+#if defined(PBL_COLOR)
       // Dusk and dawn fade over a few columns instead of starting with a hard edge. The
       // chart's own sides stay square.
       int fade_l = x0 > 0 ? NIGHT_FADE : 0;
@@ -778,9 +872,11 @@ static void draw_night(GContext *ctx, const Theme *t) {
       fill_rect(ctx, LAYOUT.plot.x + x0 + fade_l, top, x1 - x0 - fade_l - fade_r, bottom - top,
                 t->sky_night);
       if (fade_l || fade_r) any_fade = true;
+#endif
     }
     i = j;
   }
+#if defined(PBL_COLOR)
   if (!any_fade) return;
 
   // Draw all dusk/dawn fade edges under a single framebuffer capture.
@@ -812,6 +908,7 @@ static void draw_night(GContext *ctx, const Theme *t) {
     i = j;
   }
   if (fb) graphics_release_frame_buffer(ctx, fb);
+#endif
 }
 
 // Advances `*idx` monotonically as px walks left to right, giving O(w + n) interpolation.
@@ -904,16 +1001,32 @@ static int row_at(int px, bool prev, bool *known) {
   return row_at_step(px, &idx, prev, known);
 }
 
+static inline void fb_put_pixel(GBitmapDataRowInfo row, int x, uint8_t color) {
+#if defined(PBL_BW)
+  uint8_t mask = (uint8_t)(1u << (x & 7));
+  if (color == GColorWhiteARGB8) {
+    row.data[x >> 3] |= mask;
+  } else {
+    row.data[x >> 3] &= (uint8_t)~mask;
+  }
+#else
+  row.data[x] = color;
+#endif
+}
+
 // Shade between today and yesterday at the same hour: warm where today is warmer, cool where colder.
-static void draw_fronts(GContext *ctx, const Theme *t) {
+// Marked noinline so its local row cache never inflates face_paint()'s stack frame while
+// PebbleOS text layout calls run on 2KB-stack platforms.
+static __attribute__((noinline)) void draw_fronts(GContext *ctx, const Theme *t) {
   if (s_face.hour_count == 0) return;
   int px;
   int idx = 0;
   GBitmap *fb = graphics_capture_frame_buffer(ctx);
   if (fb) {
     GRect fb_bounds = gbitmap_get_bounds(fb);
-    GBitmapDataRowInfo rows[80];
     int plot_h = LAYOUT.plot.h;
+#if defined(PBL_ROUND)
+    GBitmapDataRowInfo rows[80];
     if (plot_h > (int)ARRAY_LENGTH(rows)) plot_h = (int)ARRAY_LENGTH(rows);
     int ry;
     for (ry = 0; ry < plot_h; ry++) {
@@ -926,6 +1039,14 @@ static void draw_fronts(GContext *ctx, const Theme *t) {
         rows[ry].max_x = 0;
       }
     }
+#else
+    uint8_t *fb_data = gbitmap_get_data(fb);
+    uint16_t fb_stride = gbitmap_get_bytes_per_row(fb);
+    int fb_y0 = fb_bounds.origin.y;
+    int fb_y1 = fb_bounds.origin.y + fb_bounds.size.h;
+    int fb_x0 = fb_bounds.origin.x;
+    int fb_x1 = fb_bounds.origin.x + fb_bounds.size.w - 1;
+#endif
     for (px = 0; px < LAYOUT.plot.w; px++) {
       bool known_now;
       bool known_prev;
@@ -952,21 +1073,36 @@ static void draw_fronts(GContext *ctx, const Theme *t) {
       if (y0 < -1) y0 = -1;
       if (y1 > plot_h) y1 = plot_h;
       int y;
+      int step = 1;
+      y = y0 + 1;
+#if defined(PBL_BW)
+      step = 2;
+      if (striped) {
+        // Every other row: crisp horizontal scanlines for colder fronts.
+        if ((LAYOUT.plot.y + y) & 1) y += 1;
+      } else {
+        // 50% checkerboard for warmer fronts so it contrasts cleanly against the solid line.
+        if (((x + LAYOUT.plot.y + y) & 1) != 0) y += 1;
+      }
+#else
       if (striped || (x & 1) != 0) {
         // Every other screen row (`(LAYOUT.plot.y + y) & 1 == 0`).
-        y = y0 + 1;
+        step = 2;
         if ((LAYOUT.plot.y + y) & 1) y += 1;
-        for (; y < y1; y += 2) {
-          if (rows[y].data && x >= rows[y].min_x && x <= rows[y].max_x) {
-            rows[y].data[x] = color;
-          }
+      }
+#endif
+      for (; y < y1; y += step) {
+#if defined(PBL_ROUND)
+        if (rows[y].data && x >= rows[y].min_x && x <= rows[y].max_x) {
+          fb_put_pixel(rows[y], x, color);
         }
-      } else {
-        for (y = y0 + 1; y < y1; y++) {
-          if (rows[y].data && x >= rows[y].min_x && x <= rows[y].max_x) {
-            rows[y].data[x] = color;
-          }
+#else
+        int sy = LAYOUT.plot.y + y;
+        if (sy >= fb_y0 && sy < fb_y1 && x >= fb_x0 && x <= fb_x1) {
+          GBitmapDataRowInfo row = {.data = fb_data + sy * fb_stride, .min_x = fb_x0, .max_x = fb_x1};
+          fb_put_pixel(row, x, color);
         }
+#endif
       }
     }
     graphics_release_frame_buffer(ctx, fb);
@@ -1008,7 +1144,11 @@ static void draw_fronts(GContext *ctx, const Theme *t) {
     }
     for (y = y0 + 1; y < y1; y++) {
       int sy = LAYOUT.plot.y + y;
+#if defined(PBL_BW)
+      if (((x + sy) & 1) == 0) graphics_draw_pixel(ctx, GPoint(x, sy));
+#else
       if ((x & sy & 1) == 0) graphics_draw_pixel(ctx, GPoint(x, sy));
+#endif
     }
   }
 }
@@ -1208,10 +1348,23 @@ static void draw_now_tag(GContext *ctx, const Theme *t, int x, int y, time_t now
   if (deg == FACE_NO_DEG) return;
   char text[12];
   snprintf(text, sizeof(text), "%d\xc2\xb0", deg);
+#if FACE_LARGE_SCREEN
   GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
   GSize size = text_size(text, font);
+  int pad_x = 4;
   int w = size.w + 8;
   int h = 15;
+  int text_dy = -4;
+  int text_h = 20;
+#else
+  GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
+  GSize size = text_size(text, font);
+  int pad_x = 3;
+  int w = size.w + 6;
+  int h = 13;
+  int text_dy = -2;
+  int text_h = 16;
+#endif
   // Try above the marker, then below, then to the right and left of it, and take the first
   // spot that stays in the chart and clear of the day labels.
   int cand_x[4] = {x - w / 2, x - w / 2, x + 9, x - 9 - w};
@@ -1242,7 +1395,8 @@ static void draw_now_tag(GContext *ctx, const Theme *t, int x, int y, time_t now
   graphics_fill_rect(ctx, GRect(tx - 1, ty - 1, w + 2, h + 2), 5, GCornersAll);
   graphics_context_set_fill_color(ctx, fill);
   graphics_fill_rect(ctx, GRect(tx, ty, w, h), 4, GCornersAll);
-  draw_text(ctx, text, font, GRect(tx + 4, ty - 4, size.w + 2, 20), GTextAlignmentLeft, t->bg);
+  draw_text(ctx, text, font, GRect(tx + pad_x, ty + text_dy, size.w + 2, text_h),
+            GTextAlignmentLeft, t->bg);
 }
 
 static void draw_now(GContext *ctx, const Theme *t, time_t now) {
@@ -1250,8 +1404,19 @@ static void draw_now(GContext *ctx, const Theme *t, time_t now) {
   if (px < 0) return;
   int x = LAYOUT.plot.x + px;
   int y0 = LAYOUT.cloud.y + LAYOUT.cloud.h;
+  int y1 = LAYOUT.precip.y + LAYOUT.precip.h;
+#if defined(PBL_BW)
+  // On 1-bit displays, a dotted hairline keeps the now marker distinct from solid strokes.
+  graphics_context_set_antialiased(ctx, false);
+  graphics_context_set_stroke_color(ctx, t->muted);
+  int ny;
+  for (ny = y0; ny < y1; ny += 2) {
+    graphics_draw_pixel(ctx, GPoint(x, ny));
+  }
+#else
   // A solid hairline in the muted tone: a dotted one breaks up on the reflective panel.
-  fill_rect(ctx, x, y0, 1, LAYOUT.precip.y + LAYOUT.precip.h - y0, t->muted);
+  fill_rect(ctx, x, y0, 1, y1 - y0, t->muted);
+#endif
   bool known;
   int y = LAYOUT.plot.y + row_at(px, false, &known);
   graphics_context_set_antialiased(ctx, true);
@@ -1403,7 +1568,8 @@ static void build_barb(Barb *b, int oct, int knots) {
 }
 
 // Draws a barb with its bounding box centered on (cx, cy).
-static void draw_barb(GContext *ctx, int cx, int cy, int oct, int knots, GColor color) {
+static __attribute__((noinline)) void draw_barb(GContext *ctx, int cx, int cy, int oct, int knots,
+                                                GColor color) {
   Barb b;
   build_barb(&b, oct, knots);
   if (b.count == 0) return;
@@ -1447,7 +1613,17 @@ static void draw_wind(GContext *ctx, const Theme *t) {
     if (h <= 0) continue;
     if (h > LAYOUT.wind.h) h = LAYOUT.wind.h;
     int x = LAYOUT.plot.x + px;
+#if defined(PBL_BW)
+    // On 1-bit displays, stipple the wind area at 25% density so solid barbs read clearly over it.
+    if ((x & 1) == 0) {
+      int wy;
+      for (wy = floor_y - h; wy < floor_y; wy++) {
+        if ((wy & 1) == 0) graphics_draw_pixel(ctx, GPoint(x, wy));
+      }
+    }
+#else
     graphics_draw_line(ctx, GPoint(x, floor_y - h), GPoint(x, floor_y - 1));
+#endif
   }
 
   int step = wind_step_hours();
@@ -1513,6 +1689,7 @@ static void draw_static_chart(GContext *ctx, const Theme *t) {
   draw_hour_labels(ctx, t);
 }
 
+#if !defined(PBL_PLATFORM_APLITE)
 static void capture_chart_cache(GContext *ctx, const Theme *t) {
   if (!s_chart_cache) return;
   GBitmap *fb = graphics_capture_frame_buffer(ctx);
@@ -1521,6 +1698,20 @@ static void capture_chart_cache(GContext *ctx, const Theme *t) {
   uint8_t *dst = gbitmap_get_data(s_chart_cache);
   uint16_t dst_stride = gbitmap_get_bytes_per_row(s_chart_cache);
   int row;
+#if defined(PBL_BW)
+  uint8_t bg_byte = gcolor_equal(t->bg, GColorWhite) ? 0xFF : 0x00;
+  int row_bytes = (CHART_W + 7) / 8;
+  for (row = 0; row < CHART_H; row++) {
+    uint8_t *dst_row = dst + row * dst_stride;
+    int sy = CHART_Y + row;
+    if (sy < fb_bounds.origin.y || sy >= fb_bounds.origin.y + fb_bounds.size.h) {
+      memset(dst_row, bg_byte, (size_t)row_bytes);
+      continue;
+    }
+    GBitmapDataRowInfo info = gbitmap_get_data_row_info(fb, sy);
+    memcpy(dst_row, info.data + (CHART_X >> 3), (size_t)row_bytes);
+  }
+#else
   for (row = 0; row < CHART_H; row++) {
     uint8_t *dst_row = dst + row * dst_stride;
     int sy = CHART_Y + row;
@@ -1546,9 +1737,11 @@ static void capture_chart_cache(GContext *ctx, const Theme *t) {
       memcpy(dst_row + (x0 - CHART_X), info.data + x0, (size_t)(x1 - x0 + 1));
     }
   }
+#endif
   graphics_release_frame_buffer(ctx, fb);
   s_chart_cache_valid = true;
 }
+#endif
 
 static void draw_chart(GContext *ctx, const Theme *t, time_t now, bool cleared) {
   if (s_chart_cache && s_chart_cache_valid) {
@@ -1556,15 +1749,26 @@ static void draw_chart(GContext *ctx, const Theme *t, time_t now, bool cleared) 
   } else {
     if (!cleared) fill_rect(ctx, CHART_X, CHART_Y, CHART_W, CHART_H, t->bg);
     draw_static_chart(ctx, t);
+#if !defined(PBL_PLATFORM_APLITE)
     capture_chart_cache(ctx, t);
+#endif
   }
   draw_now(ctx, t, now);
 }
 
 static void draw_waiting(GContext *ctx, const Theme *t) {
-  draw_text(ctx, "Waiting for the forecast from your phone",
-            fonts_get_system_font(FONT_KEY_GOTHIC_18),
-            GRect(LAYOUT.plot.x + 12, LAYOUT.plot.y + LAYOUT.plot.h / 2 - 22, LAYOUT.plot.w - 24, 44),
+#if FACE_LARGE_SCREEN
+  GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_18);
+  int box_h = 44;
+  int pad = 12;
+#else
+  GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_14);
+  int box_h = 34;
+  int pad = 6;
+#endif
+  draw_text(ctx, "Waiting for the forecast from your phone", font,
+            GRect(LAYOUT.plot.x + pad, LAYOUT.plot.y + (LAYOUT.plot.h - box_h) / 2,
+                  LAYOUT.plot.w - 2 * pad, box_h),
             GTextAlignmentCenter, t->muted);
 }
 
@@ -1573,22 +1777,35 @@ static void draw_waiting(GContext *ctx, const Theme *t) {
 static GFont s_time_font;
 
 // Rows of empty space above the digits in each time font's text box.
-#if defined(PBL_ROUND)
-#define TIME_TOP_PAD 14
-#else
+#if defined(PBL_PLATFORM_EMERY)
 #define TIME_TOP_PAD 19
+#define TIME_AMPM_PAD 6
+#elif defined(PBL_PLATFORM_CHALK)
+#define TIME_TOP_PAD 10
+#define TIME_AMPM_PAD 4
+#else
+#define TIME_TOP_PAD 14
+#define TIME_AMPM_PAD 6
 #endif
 
 void face_init(void) {
-#if defined(PBL_ROUND)
-  s_time_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_TIME_48));
-#else
+#if defined(PBL_PLATFORM_EMERY)
   s_time_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_TIME_72));
+#elif defined(PBL_PLATFORM_CHALK)
+  s_time_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_TIME_36));
+#else
+  s_time_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_TIME_48));
 #endif
   GFont small = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
   s_am_size = text_size("AM", small);
   s_pm_size = text_size("PM", small);
-  s_chart_cache = gbitmap_create_blank(GSize(CHART_W, CHART_H), GBitmapFormat8Bit);
+#if !defined(PBL_PLATFORM_APLITE)
+  s_chart_cache = gbitmap_create_blank(
+      GSize(CHART_W, CHART_H),
+      PBL_IF_BW_ELSE(GBitmapFormat1Bit, GBitmapFormat8Bit));
+#else
+  s_chart_cache = NULL;
+#endif
   s_chart_cache_valid = false;
   s_last_24h = clock_is_24h_style();
 }
@@ -1635,18 +1852,22 @@ static void draw_time_at(GContext *ctx, const Theme *t, struct tm *local, int bo
   if (ampm) {
     GFont small = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
     draw_text(ctx, ampm, small,
-              GRect(x + time_size.w + gap, box_y + LAYOUT.time.h - am_size.h - 6,
+              GRect(x + time_size.w + gap, box_y + LAYOUT.time.h - am_size.h - TIME_AMPM_PAD,
                     am_size.w, am_size.h),
               GTextAlignmentLeft, t->accent);
   }
 }
 
-// One line under (or above on Round 2) the time: the date and place, dropping the place when it
-// does not fit. Shows the current temperature too when the chart is hidden (Quick View) or expired.
+// One line under (or above on round screens) the time: the date and place, dropping the place when
+// it does not fit. Shows the current temperature too when the chart is hidden (Quick View) or expired.
 static void draw_meta_at(GContext *ctx, const Theme *t, struct tm *local, time_t now, int box_y,
                          bool force_temp) {
   const char *wday = (local->tm_wday >= 0 && local->tm_wday <= 6) ? WEEKDAYS[local->tm_wday] : "";
+#if FACE_LARGE_SCREEN
   GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_18);
+#else
+  GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_14);
+#endif
   char date[16];
   char temp[16] = "";
   snprintf(date, sizeof(date), "%s %d", wday, local->tm_mday);
@@ -1771,6 +1992,7 @@ static int next_sun_index(time_t now) {
 }
 
 static int read_steps(time_t now) {
+#if defined(PBL_HEALTH)
   if (!s_health_checked) {
     time_t start = time_start_of_today();
     time_t end = now;
@@ -1783,6 +2005,10 @@ static int read_steps(time_t now) {
   if (!s_health_avail) return -1;
   HealthValue steps = health_service_sum_today(HealthMetricStepCount);
   return steps >= 0 ? (int)steps : -1;
+#else
+  (void)now;
+  return -1;
+#endif
 }
 
 static void draw_slot_updated(GContext *ctx, const Theme *t, Rect box) {
@@ -1931,21 +2157,37 @@ static void draw_top_slot(GContext *ctx, const Theme *t, Rect box, uint8_t slot,
   }
 }
 
+#if FACE_LARGE_SCREEN
 #define BATTERY_W 17
 #define BATTERY_H 9
+#define BATTERY_GAP 3
+#elif defined(PBL_PLATFORM_CHALK)
+#define BATTERY_W 12
+#define BATTERY_H 8
+#define BATTERY_GAP 2
+#else
+#define BATTERY_W 13
+#define BATTERY_H 9
+#define BATTERY_GAP 2
+#endif
 
 static void draw_battery(GContext *ctx, const Theme *t) {
   BatteryChargeState charge = battery_state_service_peek();
   s_last_charge_pct = charge.charge_percent;
   s_last_charging = charge.is_charging;
+#if defined(PBL_COLOR)
   bool low = charge.charge_percent <= 20 && !charge.is_charging;
   GColor color = low ? GColorRed : t->muted;
   GColor level = charge.is_charging ? GColorIslamicGreen : (low ? GColorRed : t->text);
+#else
+  GColor color = t->muted;
+  GColor level = t->text;
+#endif
   char text[8];
   snprintf(text, sizeof(text), "%u%%", (unsigned)charge.charge_percent);
   GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_14);
   GSize size = text_size(text, font);
-  int gap = 3;
+  int gap = BATTERY_GAP;
   int total = BATTERY_W + 2 + gap + size.w;
   int x = LAYOUT.battery.x + (LAYOUT.battery.w - total) / 2;
   int y = LAYOUT.battery.y + (LAYOUT.battery.h - BATTERY_H) / 2 + 1;
@@ -1962,15 +2204,20 @@ static void draw_battery(GContext *ctx, const Theme *t) {
             GTextAlignmentLeft, color);
 }
 
-// Nothing shows while the phone is connected; a red Bluetooth rune shows when it is not.
-static void draw_bluetooth_at(GContext *ctx, int x, int y) {
+// Nothing shows while the phone is connected; a Bluetooth rune shows when it is not.
+static void draw_bluetooth_at(GContext *ctx, const Theme *t, int x, int y) {
   bool connected = bluetooth_connection_service_peek();
   s_last_bt = connected ? 1 : 0;
   if (connected) return;
   int h = LAYOUT.bt_r + 2;
   graphics_context_set_antialiased(ctx, false);
   graphics_context_set_stroke_width(ctx, 1);
+#if defined(PBL_COLOR)
+  (void)t;
   graphics_context_set_stroke_color(ctx, GColorRed);
+#else
+  graphics_context_set_stroke_color(ctx, t->text);
+#endif
   graphics_draw_line(ctx, GPoint(x, y - h), GPoint(x, y + h));
   graphics_draw_line(ctx, GPoint(x, y - h), GPoint(x + h / 2 + 1, y - h / 2));
   graphics_draw_line(ctx, GPoint(x + h / 2 + 1, y - h / 2), GPoint(x - h / 2 - 1, y + h / 2));
@@ -1980,8 +2227,10 @@ static void draw_bluetooth_at(GContext *ctx, int x, int y) {
 
 bool face_needs_refresh(time_t now, uint32_t grace_sec) {
   if (!s_face.ok) return true;
+#if !defined(PBL_PLATFORM_APLITE)
   // Skip overnight Bluetooth wakeups during Quiet Time while the cached forecast covers now.
   if (quiet_time_is_active() && hour_now(now) >= 0) return false;
+#endif
   int64_t interval =
       (int64_t)(s_face.refresh_min ? s_face.refresh_min : 60) * 60 + (int64_t)grace_sec;
   int64_t age = (int64_t)now - (int64_t)s_face.fetched_at;
@@ -2018,7 +2267,9 @@ uint8_t face_tick_dirty(time_t now, TimeUnits units_changed) {
     return FACE_DIRTY_ALL;
   }
   if (units_changed & DAY_UNIT) {
+#if defined(PBL_HEALTH)
     s_health_checked = false;
+#endif
     mask |= FACE_DIRTY_META;
   }
   bool hour_changed = false;
@@ -2068,7 +2319,9 @@ bool face_bluetooth_changed(bool connected) {
 }
 
 void face_invalidate_all(void) {
+#if defined(PBL_HEALTH)
   s_health_checked = false;
+#endif
   s_last_steps = -2;
   if (clock_is_24h_style() != s_last_24h) s_chart_cache_valid = false;
 }
@@ -2077,6 +2330,7 @@ void face_mark_dirty(uint8_t mask) {
   s_dirty |= mask;
 }
 
+#if !defined(PBL_PLATFORM_APLITE)
 static void draw_quick_view(GContext *ctx, const Theme *t, GRect area, struct tm *local,
                             time_t now, bool h24) {
   fill_rect(ctx, area.origin.x, area.origin.y, area.size.w, area.size.h, t->bg);
@@ -2094,11 +2348,12 @@ static void draw_quick_view(GContext *ctx, const Theme *t, GRect area, struct tm
     draw_meta_at(ctx, t, local, now, meta_y, true);
   }
 #if defined(PBL_ROUND)
-  draw_bluetooth_at(ctx, LAYOUT.bt_x, LAYOUT.bt_y);
+  draw_bluetooth_at(ctx, t, LAYOUT.bt_x, LAYOUT.bt_y);
 #else
-  draw_bluetooth_at(ctx, LAYOUT.bt_x, time_y + LAYOUT.time.h / 2);
+  draw_bluetooth_at(ctx, t, LAYOUT.bt_x, time_y + LAYOUT.time.h / 2);
 #endif
 }
+#endif
 
 static void record_slot_state(time_t now, uint8_t slot) {
   if (slot_uses_hour(slot)) s_last_hour_now = hour_now(now);
@@ -2109,8 +2364,6 @@ static void record_slot_state(time_t now, uint8_t slot) {
 void face_paint(Layer *layer, GContext *ctx) {
   const Theme *t = current_theme();
   GRect bounds = layer_get_bounds(layer);
-  GRect unobstructed = layer_get_unobstructed_bounds(layer);
-  bool qv = unobstructed.size.h < bounds.size.h;
   uint8_t dirty = s_dirty;
   s_dirty = 0;
   time_t now = time(NULL);
@@ -2119,7 +2372,9 @@ void face_paint(Layer *layer, GContext *ctx) {
   bool style_changed = h24 != s_last_24h;
   if (style_changed) s_chart_cache_valid = false;
 
-  if (qv) {
+#if !defined(PBL_PLATFORM_APLITE)
+  GRect unobstructed = layer_get_unobstructed_bounds(layer);
+  if (unobstructed.size.h < bounds.size.h) {
     s_quick_view = true;
     draw_quick_view(ctx, t, unobstructed, &local, now, h24);
     record_slot_state(now, s_top_left);
@@ -2127,11 +2382,11 @@ void face_paint(Layer *layer, GContext *ctx) {
     s_last_24h = h24;
     return;
   }
-
-  // If PebbleOS triggered a repaint directly, Quick View just closed, 12h/24h changed, or all
-  // was marked dirty.
   bool full = (dirty == 0 || dirty == FACE_DIRTY_ALL || s_quick_view || style_changed);
   s_quick_view = false;
+#else
+  bool full = (dirty == 0 || dirty == FACE_DIRTY_ALL || style_changed);
+#endif
   if (full) {
     dirty = FACE_DIRTY_ALL;
     fill_rect(ctx, bounds.origin.x, bounds.origin.y, bounds.size.w, bounds.size.h, t->bg);
@@ -2179,7 +2434,7 @@ void face_paint(Layer *layer, GContext *ctx) {
   if (dirty & FACE_DIRTY_BT) {
     int h = LAYOUT.bt_r + 2;
     if (!full) fill_rect(ctx, LAYOUT.bt_x - h, LAYOUT.bt_y - h, 2 * h + 1, 2 * h + 1, t->bg);
-    draw_bluetooth_at(ctx, LAYOUT.bt_x, LAYOUT.bt_y);
+    draw_bluetooth_at(ctx, t, LAYOUT.bt_x, LAYOUT.bt_y);
   }
   s_last_24h = h24;
 }

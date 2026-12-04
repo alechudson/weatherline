@@ -10,7 +10,7 @@
     "uuid": "32195aa6-6aa4-44e6-ac62-74ee47cc4974",
     "sdkVersion": "3",
     "enableMultiJS": true,
-    "targetPlatforms": ["emery", "gabbro"],
+    "targetPlatforms": ["aplite", "basalt", "chalk", "diorite", "emery", "flint", "gabbro"],
     "watchapp": {
       "watchface": true
     },
@@ -39,7 +39,14 @@
           "name": "FONT_TIME_48",
           "file": "fonts/BarlowCondensed-SemiBold.ttf",
           "characterRegex": "[0-9:]",
-          "targetPlatforms": ["gabbro"]
+          "targetPlatforms": ["aplite", "basalt", "diorite", "flint", "gabbro"]
+        },
+        {
+          "type": "font",
+          "name": "FONT_TIME_36",
+          "file": "fonts/BarlowCondensed-SemiBold.ttf",
+          "characterRegex": "[0-9:]",
+          "targetPlatforms": ["chalk"]
         }
       ]
     }

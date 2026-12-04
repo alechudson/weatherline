@@ -63,7 +63,7 @@ test('rain and snow bar heights follow the lane rules', function() {
       {time: start + 14400, tempC: 20, rainMm: 1, snowCm: 0.2, cloud: 0, isDay: 1}
     ]
   };
-  ['emery', 'gabbro'].forEach(function(platform) {
+  ['aplite', 'basalt', 'chalk', 'diorite', 'emery', 'flint', 'gabbro'].forEach(function(platform) {
     var unpacked = frame.unpackFrame(frame.buildFrame(made, settings(1, 'C'), platform, NOW));
     var lane = frame.layouts[platform].precip.h;
     assert.equal(unpacked.hours[0].rainH, lane);
@@ -91,7 +91,7 @@ test('wind fills the lane at 50 km/h and snaps direction to 8 compass octants', 
     days: [],
     hours: [hour(0, 50, 0), hour(1, 80, 359), hour(2, 25, 181), hour(3, 0, 90), hour(4, null, null)]
   };
-  ['emery', 'gabbro'].forEach(function(platform) {
+  ['aplite', 'basalt', 'chalk', 'diorite', 'emery', 'flint', 'gabbro'].forEach(function(platform) {
     var unpacked = frame.unpackFrame(frame.buildFrame(made, settings(1, 'C'), platform, NOW));
     var lane = frame.layouts[platform].wind.h;
     assert.equal(unpacked.hours[0].windH, lane);
@@ -231,15 +231,22 @@ test('unpackFrame matches hour count, current, and place, and a flipped version 
   assert.equal(frame.unpackFrame(bytes.subarray(0, bytes.length - 1)), null);
 });
 
-test('an unknown platform is null and column widths stay at least 1', function() {
-  assert.equal(frame.buildFrame(fixtureForecast(''), settings(2, 'F'), 'chalk', NOW), null);
-  [frame.layouts.emery.plot.w, frame.layouts.gabbro.plot.w].forEach(function(plotW) {
+test('an unknown platform is null and column widths stay at least 1 across all platforms', function() {
+  assert.equal(frame.buildFrame(fixtureForecast(''), settings(2, 'F'), 'unknown', NOW), null);
+  var all = ['aplite', 'basalt', 'chalk', 'diorite', 'emery', 'flint', 'gabbro'];
+  all.forEach(function(platform) {
+    var bytes = frame.buildFrame(fixtureForecast('Hill'), settings(2, 'F'), platform, NOW);
+    assert.ok(bytes, platform + ' builds a valid frame');
+    assert.equal(bytes[1], frame.platformCode(platform), platform + ' writes its layout code');
+    var unpacked = frame.unpackFrame(bytes);
+    assert.ok(unpacked, platform + ' unpacks cleanly');
+    var plotW = frame.layouts[platform].plot.w;
     var n;
     for (n = 1; n <= 120; n++) {
       var i;
       for (i = 0; i < n; i++) {
         var box = frame.columnBox(i, n, plotW);
-        assert.ok(box.w >= 1, 'width ' + plotW + ' n ' + n + ' i ' + i);
+        assert.ok(box.w >= 1, platform + ' width ' + plotW + ' n ' + n + ' i ' + i);
       }
     }
   });

@@ -15,6 +15,7 @@
 // Maximum binary frame size (v5: 44B header + 144*9B hours + 6*8B days + 8*4B sun events).
 #define FACE_MAX_BYTES 1420
 
+uint8_t face_platform_code(void);
 void face_init(void);
 void face_deinit(void);
 void face_load(void);
