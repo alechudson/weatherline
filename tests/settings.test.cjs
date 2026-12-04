@@ -22,6 +22,7 @@ test('empty storage reads the defaults and days 9 is stored as 2', function() {
     tempMode: 'actual',
     refreshMin: 60,
     theme: 'dark',
+    style: 'full',
     topLeft: 'steps',
     topLine: 'wind',
     btAlert: false,
@@ -76,14 +77,17 @@ test('the config page posts the settings through pebblejs close', function() {
   assert.equal(html.indexOf('topLine:topLine') > 0, true);
 });
 
-test('theme is dark, light or mono, and anything else falls back to dark', function() {
+test('theme accepts dark, light, mono, paper, blueprint, or dusk, and style accepts full or scenic', function() {
   var storage = memory();
-  var light = settings.applyConfig(storage, encodeURIComponent(JSON.stringify({theme: 'light'})));
-  assert.equal(light.theme, 'light');
-  var mono = settings.applyConfig(storage, encodeURIComponent(JSON.stringify({theme: 'mono'})));
-  assert.equal(mono.theme, 'mono');
-  var odd = settings.applyConfig(storage, encodeURIComponent(JSON.stringify({theme: 'sepia'})));
+  ['dark', 'light', 'mono', 'paper', 'blueprint', 'dusk'].forEach(function(theme) {
+    var saved = settings.applyConfig(storage, encodeURIComponent(JSON.stringify({theme: theme})));
+    assert.equal(saved.theme, theme);
+  });
+  var odd = settings.applyConfig(storage, encodeURIComponent(JSON.stringify({theme: 'sepia', style: 'wild'})));
   assert.equal(odd.theme, 'dark');
+  assert.equal(odd.style, 'full');
+  var scenic = settings.applyConfig(storage, encodeURIComponent(JSON.stringify({style: 'scenic'})));
+  assert.equal(scenic.style, 'scenic');
 });
 
 test('top slots, tempMode, btAlert, and fixed location normalize safely', function() {

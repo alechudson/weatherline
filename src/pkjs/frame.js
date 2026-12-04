@@ -21,6 +21,20 @@ var LIGHT_FLAG = 0x10;
 var MONO_FLAG = 0x20;
 var BT_ALERT_FLAG = 0x40;
 var FEELS_CHART_FLAG = 0x80;
+// Byte 42 packs sun event count in low nibble (0..8) and extended theme/style in high nibble:
+// bits 4..6 = extended theme (0 = dark/light/mono from byte 2, 1 = paper, 2 = blueprint, 3 = dusk),
+// bit 7 = scenic (minimal) layout flag.
+var EXT_THEME_CODES = {
+  paper: 1,
+  blueprint: 2,
+  dusk: 3
+};
+var EXT_THEME_NAMES = {
+  1: 'paper',
+  2: 'blueprint',
+  3: 'dusk'
+};
+var SCENIC_FLAG = 0x80;
 
 var SLOT_NAMES = ['wind', 'updated', 'steps', 'feels', 'humidity', 'uv', 'sun', 'off'];
 var SLOT_CODES = {
@@ -618,7 +632,11 @@ function buildFrame(forecastValue, settings, platform, nowUnix) {
   o = putU8(bytes, o, VERSION);
   o = putU8(bytes, o, platformCode(platform));
   // Low bits: 1 for F, 2 for C. High bits: theme, Bluetooth disconnect alert, feels-like line.
-  var themeFlag = settings.theme === 'light' ? LIGHT_FLAG : (settings.theme === 'mono' ? MONO_FLAG : 0);
+  // Paper also sets LIGHT_FLAG so B&W watches and older decoders treat it as a light background.
+  var extTheme = Object.prototype.hasOwnProperty.call(EXT_THEME_CODES, settings.theme)
+    ? EXT_THEME_CODES[settings.theme] : 0;
+  var themeFlag = (settings.theme === 'light' || settings.theme === 'paper')
+    ? LIGHT_FLAG : (settings.theme === 'mono' ? MONO_FLAG : 0);
   var btFlag = settings.btAlert ? BT_ALERT_FLAG : 0;
   var feelsFlag = useFeels ? FEELS_CHART_FLAG : 0;
   o = putU8(bytes, o, (unit === 'C' ? 2 : 1) | themeFlag | btFlag | feelsFlag);
@@ -640,7 +658,8 @@ function buildFrame(forecastValue, settings, platform, nowUnix) {
   var centerSlot = slotCode(settings.topLine, SLOT_CODES.wind);
   var leftSlot = slotCode(settings.topLeft, SLOT_CODES.steps);
   o = putU8(bytes, o, (centerSlot & 0x0F) | ((leftSlot & 0x0F) << 4));
-  o = putU8(bytes, o, sunEvents.length);
+  var scenicFlag = settings.style === 'scenic' ? SCENIC_FLAG : 0;
+  o = putU8(bytes, o, (sunEvents.length & 0x0F) | ((extTheme & 0x07) << 4) | scenicFlag);
   o = putU8(bytes, o, currentFeels);
 
   for (i = 0; i < hourRecs.length; i++) {
@@ -680,7 +699,10 @@ function unpackFrame(bytes) {
   var refreshMin = bytes[23] || 60;
   var freezeY = bytes[40];
   var slotsByte = bytes[41];
-  var sunCount = bytes[42];
+  var sunMeta = bytes[42];
+  var sunCount = sunMeta & 0x0F;
+  var extThemeCode = (sunMeta >> 4) & 0x07;
+  var scenic = (sunMeta & SCENIC_FLAG) !== 0;
   var currentFeels = bytes[43] > 127 ? bytes[43] - 256 : bytes[43];
   var expect = HEADER_BYTES + hourCount * HOUR_BYTES + dayCount * DAY_BYTES + sunCount * 4;
   if (bytes.length !== expect) return null;
@@ -734,11 +756,15 @@ function unpackFrame(bytes) {
   }
 
   var unitByte = bytes[2];
+  var theme = Object.prototype.hasOwnProperty.call(EXT_THEME_NAMES, extThemeCode)
+    ? EXT_THEME_NAMES[extThemeCode]
+    : (unitByte & LIGHT_FLAG ? 'light' : (unitByte & MONO_FLAG ? 'mono' : 'dark'));
   return {
     version: bytes[0],
     platform: platformName(bytes[1]) || 'emery',
     unit: (unitByte & 15) === 2 ? 'C' : 'F',
-    theme: unitByte & LIGHT_FLAG ? 'light' : (unitByte & MONO_FLAG ? 'mono' : 'dark'),
+    theme: theme,
+    style: scenic ? 'scenic' : 'full',
     btAlert: (unitByte & BT_ALERT_FLAG) !== 0,
     tempMode: (unitByte & FEELS_CHART_FLAG) !== 0 ? 'feels' : 'actual',
     topLine: slotName(slotsByte & 0x0F, 'wind'),

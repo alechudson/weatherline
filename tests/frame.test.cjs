@@ -275,6 +275,19 @@ test('the mono theme sets its own flag and keeps the unit', function() {
   assert.equal(bytes[2], 0x22);
 });
 
+test('extended editorial themes and scenic mode pack into byte 42 without breaking sun counts', function() {
+  ['paper', 'blueprint', 'dusk'].forEach(function(theme) {
+    var bytes = frame.buildFrame(fixtureForecast('Hill'),
+      {days: 2, unit: 'F', refreshMin: 60, theme: theme, style: 'scenic'}, 'emery', NOW);
+    var u = frame.unpackFrame(bytes);
+    assert.equal(u.theme, theme);
+    assert.equal(u.style, 'scenic');
+    if (theme === 'paper') {
+      assert.ok((bytes[2] & 0x10) !== 0, 'paper also sets light flag for B&W watches');
+    }
+  });
+});
+
 test('the top row slots ride in header byte 41 and do not restamp the fetch time', function() {
   var forecastValue = fixtureForecast('Hill');
   forecastValue.fetchedAt = NOW - 3600;
