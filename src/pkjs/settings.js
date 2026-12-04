@@ -3,6 +3,9 @@ var SETTINGS_KEY = 'weatherline.settings';
 var TOP_LEFT_CHOICES = ['steps', 'feels', 'humidity', 'uv', 'sun', 'off'];
 var TOP_LINE_CHOICES = ['wind', 'updated', 'feels', 'humidity', 'uv', 'sun', 'off'];
 
+var THEMES = ['dark', 'light', 'mono', 'paper', 'blueprint', 'dusk'];
+var STYLES = ['full', 'scenic'];
+
 function isNum(value) {
   return typeof value === 'number' && isFinite(value);
 }
@@ -14,6 +17,7 @@ function defaults() {
     tempMode: 'actual',
     refreshMin: 60,
     theme: 'dark',
+    style: 'full',
     topLeft: 'steps',
     topLine: 'wind',
     btAlert: false,
@@ -31,7 +35,8 @@ function normalize(raw) {
   if (raw.days === 1 || raw.days === 2 || raw.days === 3 || raw.days === 5) out.days = raw.days;
   if (raw.unit === 'F' || raw.unit === 'C') out.unit = raw.unit;
   if (raw.tempMode === 'actual' || raw.tempMode === 'feels') out.tempMode = raw.tempMode;
-  if (raw.theme === 'dark' || raw.theme === 'light' || raw.theme === 'mono') out.theme = raw.theme;
+  if (THEMES.indexOf(raw.theme) >= 0) out.theme = raw.theme;
+  if (STYLES.indexOf(raw.style) >= 0) out.style = raw.style;
   if (raw.refreshMin === 30 || raw.refreshMin === 45 || raw.refreshMin === 60
       || raw.refreshMin === 120 || raw.refreshMin === 180) {
     out.refreshMin = raw.refreshMin;
@@ -78,6 +83,13 @@ var STYLE = ''
   + 'legend{font-weight:600;margin:0 0 4px;padding:0}'
   + '.hint{color:#999;font-size:13px;margin:0 0 8px}'
   + '.seg{display:flex;border:1px solid #444;border-radius:10px;overflow:hidden}'
+  + '.seg-grid{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid #444;border-radius:10px;overflow:hidden}'
+  + '.seg-grid label{position:relative;text-align:center}'
+  + '.seg-grid input{position:absolute;opacity:0;inset:0;margin:0}'
+  + '.seg-grid span{display:block;padding:10px 4px;border-left:1px solid #444;border-top:1px solid #444}'
+  + '.seg-grid label:nth-child(3n+1) span{border-left:0}'
+  + '.seg-grid label:nth-child(-n+3) span{border-top:0}'
+  + '.seg-grid input:checked+span{background:#ffaa55;color:#111;font-weight:600}'
   + '.seg label{flex:1;position:relative;text-align:center}'
   + '.seg input{position:absolute;opacity:0;inset:0;margin:0}'
   + '.seg span{display:block;padding:10px 4px;border-left:1px solid #444}'
@@ -117,6 +129,16 @@ function radio(name, value, label, checked) {
 function group(legend, hint, name, choices, current) {
   var html = '<fieldset><legend>' + legend + '</legend>'
     + '<p class="hint">' + hint + '</p><div class="seg">';
+  var i;
+  for (i = 0; i < choices.length; i++) {
+    html += radio(name, choices[i].value, choices[i].label, choices[i].value === current);
+  }
+  return html + '</div></fieldset>';
+}
+
+function groupGrid(legend, hint, name, choices, current) {
+  var html = '<fieldset><legend>' + legend + '</legend>'
+    + '<p class="hint">' + hint + '</p><div class="seg-grid">';
   var i;
   for (i = 0; i < choices.length; i++) {
     html += radio(name, choices[i].value, choices[i].label, choices[i].value === current);
@@ -166,11 +188,18 @@ function configPage(settings) {
       {value: 120, label: '2h'},
       {value: 180, label: '3h'}
     ], s.refreshMin)
-    + group('Theme', 'The watch screen is lit by daylight, so Light reads best outdoors and Dark suits dim rooms and the backlight. Mono is black, white and gray only.', 'theme', [
+    + groupGrid('Theme', 'Color palettes tuned for Pebble\'s reflective screen. On black-and-white watches, Light and Paper use a white background and the rest use black.', 'theme', [
       {value: 'dark', label: 'Dark'},
       {value: 'light', label: 'Light'},
-      {value: 'mono', label: 'Mono'}
+      {value: 'mono', label: 'Mono'},
+      {value: 'paper', label: 'Paper'},
+      {value: 'blueprint', label: 'Blueprint'},
+      {value: 'dusk', label: 'Dusk'}
     ], s.theme)
+    + group('Layout', 'Scenic hides the top stats row and wind lane for a quieter, more open face.', 'style', [
+      {value: 'full', label: 'Full'},
+      {value: 'scenic', label: 'Scenic'}
+    ], s.style)
     + '<fieldset><legend>Top row</legend>'
     + '<p class="hint">Pick what appears in the top left and center slots beside the battery.</p>'
     + '<div class="row">'
@@ -250,12 +279,13 @@ function configPage(settings) {
     + 'var tempMode=document.querySelector("input[name=tempMode]:checked").value;'
     + 'var refreshMin=Number(document.querySelector("input[name=refreshMin]:checked").value);'
     + 'var theme=document.querySelector("input[name=theme]:checked").value;'
+    + 'var style=document.querySelector("input[name=style]:checked").value;'
     + 'var topLeft=document.querySelector("select[name=topLeft]").value;'
     + 'var topLine=document.querySelector("select[name=topLine]").value;'
     + 'var btAlert=document.querySelector("input[name=btAlert]:checked").value==="on";'
     + 'var locationMode=document.querySelector("input[name=locationMode]:checked").value;'
     + 'var fixedQuery=(locationMode==="fixed"&&(dirtyQuery||fixedLat===null||fixedLon===null))?locInput.value.trim():"";'
-    + 'var payload={days:days,unit:unit,tempMode:tempMode,refreshMin:refreshMin,theme:theme,'
+    + 'var payload={days:days,unit:unit,tempMode:tempMode,refreshMin:refreshMin,theme:theme,style:style,'
     + 'topLeft:topLeft,topLine:topLine,btAlert:btAlert,locationMode:locationMode,'
     + 'fixedLat:fixedLat,fixedLon:fixedLon,fixedPlace:fixedPlace,fixedQuery:fixedQuery};'
     + 'location.href="pebblejs://close#"+encodeURIComponent(JSON.stringify(payload));'

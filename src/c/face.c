@@ -103,9 +103,11 @@ typedef struct {
   bool ok;
   bool light;
   bool mono;
+  bool scenic;
   bool metric;
   bool bt_alert;
   bool feels_chart;
+  uint8_t theme;
   uint8_t top_left;
   uint8_t top_center;
   uint8_t hour_count;
@@ -143,19 +145,24 @@ typedef struct {
 typedef struct {
   GColor bg;
   GColor text;
+  GColor time_min;
   GColor muted;
   GColor grid;
   GColor warmer;
   GColor colder;
+  GColor wash;
   GColor rain;
   GColor snow;
   GColor now;
   GColor sky_cloud;
+  GColor cloud_back;
   GColor sky_night;
+  GColor twilight;
   GColor cloud_rim;
   GColor wind;
   GColor wind_barb;
-  // The signature accent: the now marker and AM/PM.
+  GColor bezel_track;
+  // The signature accent: the now marker, clock colon, clear-sky sun, and AM/PM.
   GColor accent;
   // The temperature line's color by how warm it is: freezing, cool, mild, warm and hot.
   GColor thermal[5];
@@ -221,26 +228,31 @@ static const char *WEEKDAYS[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"
 #define COLOR_DEF(name) {.argb = GColor##name##ARGB8}
 
 #if defined(PBL_BW)
-// 1-bit black-and-white displays (aplite, diorite, flint) support Dark (also used for Mono)
-// and Light. Both use thermal line width, a night bar below the chart, and patterned fronts
-// so every element stays crisp without color.
+// 1-bit black-and-white displays (aplite, diorite, flint) support Dark (also used for Mono,
+// Blueprint, Dusk) and Light (also used for Paper). Both use thermal line width, a night bar
+// below the chart, and patterned fronts so every element stays crisp without color.
 static const Theme THEMES[2] = {
   // 0: Dark / Mono.
   {
     .bg = COLOR_DEF(Black),
     .text = COLOR_DEF(White),
+    .time_min = COLOR_DEF(White),
     .muted = COLOR_DEF(White),
     .grid = COLOR_DEF(White),
     .warmer = COLOR_DEF(White),
     .colder = COLOR_DEF(White),
+    .wash = COLOR_DEF(White),
     .rain = COLOR_DEF(White),
     .snow = COLOR_DEF(White),
     .now = COLOR_DEF(White),
     .sky_cloud = COLOR_DEF(LightGray),
+    .cloud_back = COLOR_DEF(White),
     .sky_night = COLOR_DEF(White),
+    .twilight = COLOR_DEF(White),
     .cloud_rim = COLOR_DEF(White),
     .wind = COLOR_DEF(White),
     .wind_barb = COLOR_DEF(White),
+    .bezel_track = COLOR_DEF(White),
     .accent = COLOR_DEF(White),
     .thermal = {
       COLOR_DEF(White),
@@ -253,22 +265,27 @@ static const Theme THEMES[2] = {
     .thermal_width = true,
     .night_bar = true,
   },
-  // 1: Light.
+  // 1: Light / Paper.
   {
     .bg = COLOR_DEF(White),
     .text = COLOR_DEF(Black),
+    .time_min = COLOR_DEF(Black),
     .muted = COLOR_DEF(Black),
     .grid = COLOR_DEF(Black),
     .warmer = COLOR_DEF(Black),
     .colder = COLOR_DEF(Black),
+    .wash = COLOR_DEF(Black),
     .rain = COLOR_DEF(Black),
     .snow = COLOR_DEF(Black),
     .now = COLOR_DEF(Black),
     .sky_cloud = COLOR_DEF(LightGray),
+    .cloud_back = COLOR_DEF(Black),
     .sky_night = COLOR_DEF(Black),
+    .twilight = COLOR_DEF(Black),
     .cloud_rim = COLOR_DEF(Black),
     .wind = COLOR_DEF(Black),
     .wind_barb = COLOR_DEF(Black),
+    .bezel_track = COLOR_DEF(Black),
     .accent = COLOR_DEF(Black),
     .thermal = {
       COLOR_DEF(Black),
@@ -289,31 +306,31 @@ static const Theme *current_theme(void) {
   return s_face.light ? &THEMES[1] : &THEMES[0];
 }
 #else
-// One palette per theme: grays for clouds and wind, a warm and a cool tone for warmer and
-// colder than yesterday, blue for water, a quiet band for night, a ramp for the line that
-// tints only toward hot and freezing, and one orange accent. The watch's reflective panel
-// mutes color a lot (pastels land near white, oranges near peach), so every color here was
-// picked by how it looks after the SDK's panel color correction, not by its nominal value.
-static const Theme THEMES[3] = {
+// Six palettes tuned for Pebble's reflective 64-color panel (after SDK color correction):
+// 0 Dark, 1 Light, 2 Mono, 3 Paper (warm almanac print), 4 Blueprint (cyanotype), 5 Dusk.
+static const Theme THEMES[6] = {
   // 0: Dark (also used until the first forecast arrives).
   {
     .bg = COLOR_DEF(Black),
     .text = COLOR_DEF(White),
+    .time_min = COLOR_DEF(LightGray),
     .muted = COLOR_DEF(LightGray),
     .grid = COLOR_DEF(DarkGray),
     .warmer = COLOR_DEF(ChromeYellow),
     .colder = COLOR_DEF(PictonBlue),
+    .wash = COLOR_DEF(CobaltBlue),
     .rain = COLOR_DEF(VividCerulean),
     .snow = COLOR_DEF(White),
     .now = COLOR_DEF(White),
     .sky_cloud = COLOR_DEF(LightGray),
+    .cloud_back = COLOR_DEF(DarkGray),
     .sky_night = COLOR_DEF(OxfordBlue),
+    .twilight = COLOR_DEF(WindsorTan),
     .cloud_rim = COLOR_DEF(White),
     .wind = COLOR_DEF(DarkGray),
     .wind_barb = COLOR_DEF(White),
+    .bezel_track = COLOR_DEF(DarkGray),
     .accent = COLOR_DEF(ChromeYellow),
-    // Mild is plain white. Pale tints wash out to white on the reflective panel, so each
-    // other stop is a color that still reads as itself there.
     .thermal = {
       COLOR_DEF(PictonBlue),
       COLOR_DEF(Cyan),
@@ -329,18 +346,23 @@ static const Theme THEMES[3] = {
   {
     .bg = COLOR_DEF(White),
     .text = COLOR_DEF(Black),
+    .time_min = COLOR_DEF(DarkGray),
     .muted = COLOR_DEF(DarkGray),
     .grid = COLOR_DEF(LightGray),
     .warmer = COLOR_DEF(Orange),
     .colder = COLOR_DEF(BlueMoon),
+    .wash = COLOR_DEF(BabyBlueEyes),
     .rain = COLOR_DEF(Blue),
     .snow = COLOR_DEF(DarkGray),
     .now = COLOR_DEF(Black),
     .sky_cloud = COLOR_DEF(LightGray),
+    .cloud_back = COLOR_DEF(DarkGray),
     .sky_night = COLOR_DEF(BabyBlueEyes),
+    .twilight = COLOR_DEF(Rajah),
     .cloud_rim = COLOR_DEF(DarkGray),
     .wind = COLOR_DEF(LightGray),
     .wind_barb = COLOR_DEF(Black),
+    .bezel_track = COLOR_DEF(LightGray),
     .accent = COLOR_DEF(Orange),
     .thermal = {
       COLOR_DEF(DukeBlue),
@@ -358,18 +380,23 @@ static const Theme THEMES[3] = {
   {
     .bg = COLOR_DEF(Black),
     .text = COLOR_DEF(White),
+    .time_min = COLOR_DEF(LightGray),
     .muted = COLOR_DEF(LightGray),
     .grid = COLOR_DEF(DarkGray),
     .warmer = COLOR_DEF(White),
     .colder = COLOR_DEF(LightGray),
+    .wash = COLOR_DEF(DarkGray),
     .rain = COLOR_DEF(LightGray),
     .snow = COLOR_DEF(White),
     .now = COLOR_DEF(White),
     .sky_cloud = COLOR_DEF(LightGray),
+    .cloud_back = COLOR_DEF(DarkGray),
     .sky_night = COLOR_DEF(LightGray),
+    .twilight = COLOR_DEF(LightGray),
     .cloud_rim = COLOR_DEF(White),
     .wind = COLOR_DEF(DarkGray),
     .wind_barb = COLOR_DEF(White),
+    .bezel_track = COLOR_DEF(DarkGray),
     .accent = COLOR_DEF(White),
     .thermal = {
       COLOR_DEF(White),
@@ -382,14 +409,111 @@ static const Theme THEMES[3] = {
     .thermal_width = true,
     .night_bar = true,
   },
+  // 3: Paper — warm cream almanac print with deep ink and vermilion/cobalt accents.
+  {
+    .bg = COLOR_DEF(PastelYellow),
+    .text = COLOR_DEF(Black),
+    .time_min = COLOR_DEF(OxfordBlue),
+    .muted = COLOR_DEF(DarkGray),
+    .grid = COLOR_DEF(LightGray),
+    .warmer = COLOR_DEF(Orange),
+    .colder = COLOR_DEF(CobaltBlue),
+    .wash = COLOR_DEF(Rajah),
+    .rain = COLOR_DEF(CobaltBlue),
+    .snow = COLOR_DEF(DarkGray),
+    .now = COLOR_DEF(Black),
+    .sky_cloud = COLOR_DEF(White),
+    .cloud_back = COLOR_DEF(LightGray),
+    .sky_night = COLOR_DEF(BabyBlueEyes),
+    .twilight = COLOR_DEF(Rajah),
+    .cloud_rim = COLOR_DEF(DarkGray),
+    .wind = COLOR_DEF(LightGray),
+    .wind_barb = COLOR_DEF(OxfordBlue),
+    .bezel_track = COLOR_DEF(LightGray),
+    .accent = COLOR_DEF(Orange),
+    .thermal = {
+      COLOR_DEF(DukeBlue),
+      COLOR_DEF(CobaltBlue),
+      COLOR_DEF(Black),
+      COLOR_DEF(WindsorTan),
+      COLOR_DEF(Red),
+    },
+    .striped_colder = false,
+    .thermal_width = false,
+    .night_bar = false,
+  },
+  // 4: Blueprint — full cyanotype navy canvas with crisp white linework and gold highlights.
+  {
+    .bg = COLOR_DEF(OxfordBlue),
+    .text = COLOR_DEF(White),
+    .time_min = COLOR_DEF(Celeste),
+    .muted = COLOR_DEF(BabyBlueEyes),
+    .grid = COLOR_DEF(CobaltBlue),
+    .warmer = COLOR_DEF(ChromeYellow),
+    .colder = COLOR_DEF(Cyan),
+    .wash = COLOR_DEF(CobaltBlue),
+    .rain = COLOR_DEF(Cyan),
+    .snow = COLOR_DEF(White),
+    .now = COLOR_DEF(White),
+    .sky_cloud = COLOR_DEF(BabyBlueEyes),
+    .cloud_back = COLOR_DEF(CobaltBlue),
+    .sky_night = COLOR_DEF(Black),
+    .twilight = COLOR_DEF(WindsorTan),
+    .cloud_rim = COLOR_DEF(White),
+    .wind = COLOR_DEF(CobaltBlue),
+    .wind_barb = COLOR_DEF(White),
+    .bezel_track = COLOR_DEF(CobaltBlue),
+    .accent = COLOR_DEF(ChromeYellow),
+    .thermal = {
+      COLOR_DEF(Cyan),
+      COLOR_DEF(Celeste),
+      COLOR_DEF(White),
+      COLOR_DEF(ChromeYellow),
+      COLOR_DEF(SunsetOrange),
+    },
+    .striped_colder = false,
+    .thermal_width = false,
+    .night_bar = false,
+  },
+  // 5: Dusk — deep plum twilight bands with coral and lavender accents.
+  {
+    .bg = COLOR_DEF(Black),
+    .text = COLOR_DEF(White),
+    .time_min = COLOR_DEF(Melon),
+    .muted = COLOR_DEF(LightGray),
+    .grid = COLOR_DEF(Purple),
+    .warmer = COLOR_DEF(SunsetOrange),
+    .colder = COLOR_DEF(RichBrilliantLavender),
+    .wash = COLOR_DEF(Purple),
+    .rain = COLOR_DEF(Celeste),
+    .snow = COLOR_DEF(White),
+    .now = COLOR_DEF(White),
+    .sky_cloud = COLOR_DEF(LightGray),
+    .cloud_back = COLOR_DEF(Purple),
+    .sky_night = COLOR_DEF(ImperialPurple),
+    .twilight = COLOR_DEF(SunsetOrange),
+    .cloud_rim = COLOR_DEF(White),
+    .wind = COLOR_DEF(Purple),
+    .wind_barb = COLOR_DEF(White),
+    .bezel_track = COLOR_DEF(Purple),
+    .accent = COLOR_DEF(SunsetOrange),
+    .thermal = {
+      COLOR_DEF(Celeste),
+      COLOR_DEF(RichBrilliantLavender),
+      COLOR_DEF(White),
+      COLOR_DEF(Rajah),
+      COLOR_DEF(SunsetOrange),
+    },
+    .striped_colder = false,
+    .thermal_width = false,
+    .night_bar = false,
+  },
 };
 
 #undef COLOR_DEF
 
 static const Theme *current_theme(void) {
-  if (s_face.mono) return &THEMES[2];
-  if (s_face.light) return &THEMES[1];
-  return &THEMES[0];
+  return &THEMES[s_face.theme < ARRAY_LENGTH(THEMES) ? s_face.theme : 0];
 }
 #endif
 
@@ -440,12 +564,14 @@ static BlobHash hash_chart(const uint8_t *data) {
   uint8_t hour_count = data[3];
   uint8_t day_count = data[22];
   uint8_t freeze_y = data[40];
+  uint8_t style_meta = data[42] & 0xF0;
   hash_update(&h, &flags, 1);
   hash_update(&h, &hour_count, 1);
   hash_update(&h, data + 8, 4);   // window_start
   hash_update(&h, data + 16, 4);  // utc_offset
   hash_update(&h, &day_count, 1);
   hash_update(&h, &freeze_y, 1);
+  hash_update(&h, &style_meta, 1);
   int body_len = (int)hour_count * FACE_HOUR_BYTES + (int)day_count * FACE_DAY_BYTES;
   hash_update(&h, data + FACE_HEADER_BYTES, body_len);
   return h;
@@ -462,7 +588,7 @@ static bool validate_frame(const uint8_t *data, int len) {
   if (data[0] != FACE_VERSION || data[1] != FACE_PLATFORM) return false;
   uint8_t hour_count = data[3];
   uint8_t day_count = data[22];
-  uint8_t sun_count = data[42];
+  uint8_t sun_count = data[42] & 0x0F;
   if (hour_count > FACE_MAX_HOURS || day_count > FACE_MAX_DAYS || sun_count > FACE_MAX_SUNS) {
     return false;
   }
@@ -478,11 +604,19 @@ static void unpack_valid(Face *face, const uint8_t *data) {
   uint8_t refresh_min = data[23];
   uint8_t freeze_y = data[40];
   uint8_t slots = data[41];
-  uint8_t sun_count = data[42];
+  uint8_t sun_meta = data[42];
+  uint8_t sun_count = sun_meta & 0x0F;
+  uint8_t ext_theme = (sun_meta >> 4) & 0x07;
 
   face->ok = true;
   face->light = (data[2] & FACE_LIGHT_FLAG) != 0;
   face->mono = !face->light && (data[2] & FACE_MONO_FLAG) != 0;
+  face->scenic = (sun_meta & 0x80) != 0;
+  if (ext_theme >= 1 && ext_theme <= 3) {
+    face->theme = (uint8_t)(ext_theme + 2);
+  } else {
+    face->theme = face->light ? 1 : (face->mono ? 2 : 0);
+  }
   face->metric = (data[2] & 0x0F) == 2;
   face->bt_alert = (data[2] & FACE_BT_ALERT_FLAG) != 0;
   face->feels_chart = (data[2] & FACE_FEELS_CHART_FLAG) != 0;
@@ -621,8 +755,8 @@ uint8_t face_set_frame(const uint8_t *data, int len) {
   if (s_face.ok && hash_eq(h, s_blob_hash)) return 0;
 
   bool prev_ok = s_face.ok;
-  bool prev_light = s_face.light;
-  bool prev_mono = s_face.mono;
+  uint8_t prev_theme = s_face.theme;
+  bool prev_scenic = s_face.scenic;
   uint32_t prev_fetched_at = s_face.fetched_at;
   uint32_t prev_window_end = s_face.window_end;
   int16_t prev_current_deg = s_face.current_deg;
@@ -637,7 +771,7 @@ uint8_t face_set_frame(const uint8_t *data, int len) {
 
   unpack_valid(&s_face, data);
 
-  bool full = !prev_ok || s_face.light != prev_light || s_face.mono != prev_mono;
+  bool full = !prev_ok || s_face.theme != prev_theme || s_face.scenic != prev_scenic;
   uint8_t pref_dirty = apply_prefs(s_face.top_center, s_face.top_left, s_face.bt_alert);
   bool meta_changed = full || strncmp(prev_place, s_face.place, sizeof(s_face.place)) != 0;
   BlobHash ch = hash_chart(data);
@@ -793,10 +927,10 @@ static void draw_fitted(GContext *ctx, const char *text, GFont font, GRect box,
 #if defined(PBL_COLOR)
 #define NIGHT_FADE 3
 
-// A few columns of ordered dither, a quarter, then half, then three quarters filled, walking
-// from `x` in direction `dir` toward the solid band.
-static void draw_night_fade_fb(GBitmap *fb, GRect fb_bounds, uint8_t color, int x, int top,
-                               int bottom, int cols, int dir) {
+// Dusk and dawn transition over 3 columns: a whisper of golden-hour twilight on the daylight
+// edge, a half-and-half blend in the middle, and 75% night stepping into the solid band.
+static void draw_night_fade_fb(GBitmap *fb, GRect fb_bounds, uint8_t night_col, uint8_t twi_col,
+                               int x, int top, int bottom, int cols, int dir) {
   if (cols <= 0) return;
   int y0 = top < fb_bounds.origin.y ? fb_bounds.origin.y : top;
   int y1 = bottom > fb_bounds.origin.y + fb_bounds.size.h
@@ -808,35 +942,50 @@ static void draw_night_fade_fb(GBitmap *fb, GRect fb_bounds, uint8_t color, int 
     for (k = 0; k < cols; k++) {
       int cx = x + dir * k;
       if (cx < info.min_x || cx > info.max_x) continue;
-      bool on;
       if (k == 0) {
-        on = ((cx | y) & 1) == 0;
+        if (((cx | y) & 1) == 0) {
+          info.data[cx] = ((y & 2) == 0) ? twi_col : night_col;
+        }
       } else if (k == 1) {
-        on = ((cx + y) & 1) == 0;
+        if (((cx + y) & 1) == 0) {
+          info.data[cx] = night_col;
+        } else if ((y & 3) == 0) {
+          info.data[cx] = twi_col;
+        }
       } else {
-        on = ((cx & y) & 1) == 0;
+        if (((cx & y) & 1) == 0) info.data[cx] = night_col;
       }
-      if (on) info.data[cx] = color;
     }
   }
 }
 
-static void draw_night_fade_ctx(GContext *ctx, int x, int top, int bottom, int cols, int dir) {
+static void draw_night_fade_ctx(GContext *ctx, GColor night_col, GColor twi_col, int x, int top,
+                                int bottom, int cols, int dir) {
   if (cols <= 0) return;
   int k;
   for (k = 0; k < cols; k++) {
     int cx = x + dir * k;
     int y;
     for (y = top; y < bottom; y++) {
-      bool on;
       if (k == 0) {
-        on = ((cx | y) & 1) == 0;
+        if (((cx | y) & 1) == 0) {
+          graphics_context_set_stroke_color(ctx, ((y & 2) == 0) ? twi_col : night_col);
+          graphics_draw_pixel(ctx, GPoint(cx, y));
+        }
       } else if (k == 1) {
-        on = ((cx + y) & 1) == 0;
+        if (((cx + y) & 1) == 0) {
+          graphics_context_set_stroke_color(ctx, night_col);
+          graphics_draw_pixel(ctx, GPoint(cx, y));
+        } else if ((y & 3) == 0) {
+          graphics_context_set_stroke_color(ctx, twi_col);
+          graphics_draw_pixel(ctx, GPoint(cx, y));
+        }
       } else {
-        on = ((cx & y) & 1) == 0;
+        if (((cx & y) & 1) == 0) {
+          graphics_context_set_stroke_color(ctx, night_col);
+          graphics_draw_pixel(ctx, GPoint(cx, y));
+        }
       }
-      if (on) graphics_draw_pixel(ctx, GPoint(cx, y));
     }
   }
 }
@@ -882,8 +1031,8 @@ static void draw_night(GContext *ctx, const Theme *t) {
   // Draw all dusk/dawn fade edges under a single framebuffer capture.
   GBitmap *fb = graphics_capture_frame_buffer(ctx);
   GRect fb_bounds = fb ? gbitmap_get_bounds(fb) : GRectZero;
-  uint8_t color = t->sky_night.argb;
-  if (!fb) graphics_context_set_stroke_color(ctx, t->sky_night);
+  uint8_t night_col = t->sky_night.argb;
+  uint8_t twi_col = t->twilight.argb;
   i = 0;
   while (i < n) {
     if (!s_face.hours[i].night) {
@@ -898,11 +1047,15 @@ static void draw_night(GContext *ctx, const Theme *t) {
     int fade_r = x1 < w ? NIGHT_FADE : 0;
     if (fade_l + fade_r <= x1 - x0) {
       if (fb) {
-        draw_night_fade_fb(fb, fb_bounds, color, LAYOUT.plot.x + x0, top, bottom, fade_l, 1);
-        draw_night_fade_fb(fb, fb_bounds, color, LAYOUT.plot.x + x1 - 1, top, bottom, fade_r, -1);
+        draw_night_fade_fb(fb, fb_bounds, night_col, twi_col, LAYOUT.plot.x + x0, top, bottom,
+                           fade_l, 1);
+        draw_night_fade_fb(fb, fb_bounds, night_col, twi_col, LAYOUT.plot.x + x1 - 1, top, bottom,
+                           fade_r, -1);
       } else {
-        draw_night_fade_ctx(ctx, LAYOUT.plot.x + x0, top, bottom, fade_l, 1);
-        draw_night_fade_ctx(ctx, LAYOUT.plot.x + x1 - 1, top, bottom, fade_r, -1);
+        draw_night_fade_ctx(ctx, t->sky_night, t->twilight, LAYOUT.plot.x + x0, top, bottom,
+                            fade_l, 1);
+        draw_night_fade_ctx(ctx, t->sky_night, t->twilight, LAYOUT.plot.x + x1 - 1, top, bottom,
+                            fade_r, -1);
       }
     }
     i = j;
@@ -926,9 +1079,84 @@ static int field_at_step(int px, int *idx, const uint8_t *base, int stride) {
   return a + ((b - a) * (px - mid)) / (next - mid);
 }
 
-// Clouds are a bank of puffs sitting on the lane floor. Each puff grows with the cover
-// under it, so thin cloud is a low ripple and overcast fills the lane. A one-pixel rim on
-// top of each puff gives the bank some shape.
+// 5x5 crescent moon and 7x7 sun for clear stretches in the sky lane.
+static const int8_t MOON_MARK[][2] = {
+  {1, -2}, {0, -2},
+  {-1, -1}, {-2, -1},
+  {-2, 0},
+  {-1, 1}, {-2, 1},
+  {0, 2}, {1, 2}
+};
+
+static const int8_t SUN_GLYPH[][2] = {
+  {0, -3},
+  {-2, -2}, {2, -2},
+  {-1, -1}, {0, -1}, {1, -1},
+  {-3, 0}, {-1, 0}, {0, 0}, {1, 0}, {3, 0},
+  {-1, 1}, {0, 1}, {1, 1},
+  {-2, 2}, {2, 2},
+  {0, 3}
+};
+
+static void draw_celestial(GContext *ctx, const Theme *t) {
+  int n = s_face.hour_count;
+  if (n == 0) return;
+  int w = LAYOUT.plot.w;
+  int top = LAYOUT.cloud.y;
+  int lane = LAYOUT.cloud.h;
+  int cy = top + lane / 2;
+  graphics_context_set_antialiased(ctx, false);
+  graphics_context_set_stroke_width(ctx, 1);
+
+  // Clear night runs get pinpoint stars and a small crescent moon.
+  int i = 0;
+  while (i < n) {
+    if (!s_face.hours[i].night || s_face.hours[i].cloud_h > 2) {
+      i += 1;
+      continue;
+    }
+    int j = i;
+    while (j < n && s_face.hours[j].night && s_face.hours[j].cloud_h <= 2) j += 1;
+    int x0 = LAYOUT.plot.x + column_x(i, n, w);
+    int x1 = LAYOUT.plot.x + column_x(j, n, w);
+    int span = x1 - x0;
+    int mx = x0 + span / 2;
+    graphics_context_set_stroke_color(ctx, t->muted);
+    // Scatter deterministic 1px stars across the clear night stretch, away from the moon.
+    int sx;
+    for (sx = x0 + 3; sx < x1 - 3; sx += 7) {
+      if (span >= 14 && sx >= mx - 4 && sx <= mx + 4) continue;
+      int hash = (sx * 37 + i * 19) & 0x7F;
+      int sy = top + 1 + (hash % (lane > 4 ? lane - 3 : 1));
+      graphics_draw_pixel(ctx, GPoint(sx, sy));
+    }
+    if (span >= 14 && lane >= 8) {
+      graphics_context_set_stroke_color(ctx, t->text);
+      int k;
+      for (k = 0; k < (int)ARRAY_LENGTH(MOON_MARK); k++) {
+        graphics_draw_pixel(ctx, GPoint(mx + MOON_MARK[k][0], cy + MOON_MARK[k][1]));
+      }
+    }
+    i = j;
+  }
+
+  // Clear daytime stretches show a small sun near midday.
+  for (i = 0; i < n; i++) {
+    if (s_face.hours[i].night || s_face.hours[i].cloud_h > 3) continue;
+    int secs = local_seconds(i);
+    if (secs < 0 || secs / 3600 != 12) continue;
+    int sx = LAYOUT.plot.x + s_col_mid[i];
+    if (sx < LAYOUT.plot.x + 4 || sx > LAYOUT.plot.x + w - 5) continue;
+    graphics_context_set_stroke_color(ctx, t->accent);
+    int k;
+    for (k = 0; k < (int)ARRAY_LENGTH(SUN_GLYPH); k++) {
+      graphics_draw_pixel(ctx, GPoint(sx + SUN_GLYPH[k][0], cy + SUN_GLYPH[k][1]));
+    }
+  }
+}
+
+// Clouds are a layered bank of puffs sitting on the lane floor. Each puff grows with the cover
+// under it, so thin cloud is a low ripple and overcast fills the lane.
 static void draw_clouds(GContext *ctx, const Theme *t) {
   if (s_face.hour_count == 0) return;
   int w = LAYOUT.plot.w;
@@ -940,42 +1168,68 @@ static void draw_clouds(GContext *ctx, const Theme *t) {
   static const int8_t BILLOW[] = {0, -2, -1, -3, 0, -1, -2};
   int pass;
   graphics_context_set_antialiased(ctx, true);
-  for (pass = 0; pass < 2; pass++) {
+#if defined(PBL_COLOR)
+  // Pass -1 adds a soft darker cloud bank slightly offset behind the foreground puffs.
+  int start_pass = -1;
+#else
+  int start_pass = 0;
+#endif
+  for (pass = start_pass; pass < 2; pass++) {
     int px;
     int k = 0;
     int idx = 0;
-    graphics_context_set_fill_color(ctx, pass == 0 ? t->cloud_rim : t->sky_cloud);
+    GColor col = pass < 0 ? t->cloud_back : (pass == 0 ? t->cloud_rim : t->sky_cloud);
+    graphics_context_set_fill_color(ctx, col);
     for (px = 0; px < w; px += step, k++) {
       int c = field_at_step(px, &idx, &s_face.hours[0].cloud_h, sizeof(FaceHour));
       int r = (c * max_r + lane / 2) / lane;
       if (r >= 3) r += BILLOW[k % (int)ARRAY_LENGTH(BILLOW)];
       if (r < 2) continue;
+      int ox = pass < 0 ? 2 : 0;
+      int oy = pass < 0 ? -1 : 0;
       // Keep each puff inside the chart's width.
-      int x = LAYOUT.plot.x + px;
+      int x = LAYOUT.plot.x + px + ox;
       if (x < LAYOUT.plot.x + r) x = LAYOUT.plot.x + r;
       if (x > LAYOUT.plot.x + w - 1 - r) x = LAYOUT.plot.x + w - 1 - r;
-      int y = floor_y - r;
-      int rr = pass == 0 ? r : r - 1;
+      int y = floor_y - r + oy;
+      if (y - r < LAYOUT.cloud.y) y = LAYOUT.cloud.y + r;
+      int rr = pass <= 0 ? r : r - 1;
       if (rr < 1) continue;
       graphics_fill_circle(ctx, GPoint(x, y), (uint16_t)rr);
       // Square off the bottom half so the bank sits flat on the floor.
       int left = x - rr;
       int right = x + rr;
       if (left < LAYOUT.plot.x) left = LAYOUT.plot.x;
-      if (right > LAYOUT.plot.x + w) right = LAYOUT.plot.x + w;
-      if (pass == 1 && right > left) {
+      if (right > LAYOUT.plot.x + w - 1) right = LAYOUT.plot.x + w - 1;
+      if (pass != 0 && right >= left) {
         graphics_fill_rect(ctx, GRect(left, y, right - left + 1, floor_y - y), 0, GCornerNone);
       }
     }
   }
 }
 
-// The sky lane holds only clouds; an empty lane means a clear sky.
+// Clear sky shows stars/moon at night and a noon sun by day; clouds layer naturally on top.
 static void draw_sky(GContext *ctx, const Theme *t) {
+  draw_celestial(ctx, t);
   draw_clouds(ctx, t);
 }
 
-// Row of the line at pixel column px, advancing `*idx` monotonically.
+// Fixed-point Catmull-Rom interpolation across 4 hourly temperature rows (u in 0..256).
+static int catmull_rom(int p0, int p1, int p2, int p3, int u) {
+  int32_t u2 = ((int32_t)u * u) >> 8;
+  int32_t u3 = (u2 * u) >> 8;
+  int32_t a0 = 2 * p1;
+  int32_t a1 = -p0 + p2;
+  int32_t a2 = 2 * p0 - 5 * p1 + 4 * p2 - p3;
+  int32_t a3 = -p0 + 3 * p1 - 3 * p2 + p3;
+  int y = (int)((a0 * 256 + a1 * u + a2 * u2 + a3 * u3 + 256) >> 9);
+  if (y < 0) y = 0;
+  if (y > LAYOUT.plot.h - 1) y = LAYOUT.plot.h - 1;
+  return y;
+}
+
+// Row of the line at pixel column px, advancing `*idx` monotonically. Today's curve uses
+// Catmull-Rom smoothing; yesterday's reference edge interpolates linearly.
 static int row_at_step(int px, int *idx, bool prev, bool *known) {
   int n = s_face.hour_count;
   int i = *idx;
@@ -993,7 +1247,11 @@ static int row_at_step(int px, int *idx, bool prev, bool *known) {
   if (prev && b == FACE_NO_ROW) return a;
   int next = s_col_mid[i + 1];
   if (next <= mid) return a;
-  return a + ((b - a) * (px - mid)) / (next - mid);
+  if (prev) return a + ((b - a) * (px - mid)) / (next - mid);
+  int p0 = s_face.hours[i > 0 ? i - 1 : i].temp_y;
+  int p3 = s_face.hours[i + 2 < n ? i + 2 : i + 1].temp_y;
+  int u = ((px - mid) * 256) / (next - mid);
+  return catmull_rom(p0, a, b, p3, u);
 }
 
 static int row_at(int px, bool prev, bool *known) {
@@ -1012,6 +1270,68 @@ static inline void fb_put_pixel(GBitmapDataRowInfo row, int x, uint8_t color) {
 #else
   row.data[x] = color;
 #endif
+}
+
+// Delicate dithered horizon wash beneath the temperature curve so the line reads as a landscape.
+static __attribute__((noinline)) void draw_horizon_wash(GContext *ctx, const Theme *t) {
+  if (s_face.hour_count == 0) return;
+  GBitmap *fb = graphics_capture_frame_buffer(ctx);
+  if (!fb) return;
+  GRect fb_bounds = gbitmap_get_bounds(fb);
+#if !defined(PBL_ROUND)
+  uint8_t *fb_data = gbitmap_get_data(fb);
+  uint16_t fb_stride = gbitmap_get_bytes_per_row(fb);
+  int fb_x0 = fb_bounds.origin.x;
+  int fb_x1 = fb_bounds.origin.x + fb_bounds.size.w - 1;
+#endif
+  int fb_y0 = fb_bounds.origin.y;
+  int fb_y1 = fb_bounds.origin.y + fb_bounds.size.h;
+#if defined(PBL_BW)
+  int depth = 10;
+#elif FACE_LARGE_SCREEN
+  int depth = 18;
+#else
+  int depth = 14;
+#endif
+  uint8_t color = t->wash.argb;
+  int plot_h = LAYOUT.plot.h;
+  int px;
+  int idx = 0;
+  for (px = 0; px < LAYOUT.plot.w; px++) {
+    bool known;
+    int line_y = row_at_step(px, &idx, false, &known);
+    int x = LAYOUT.plot.x + px;
+    int y_end = line_y + depth;
+    if (y_end > plot_h) y_end = plot_h;
+    int y;
+    for (y = line_y + 2; y < y_end; y++) {
+      int sy = LAYOUT.plot.y + y;
+      if (sy < fb_y0 || sy >= fb_y1) continue;
+      bool on;
+#if defined(PBL_BW)
+      // Airy 12.5% woodblock stipple on 1-bit screens so low-temp labels stay razor sharp.
+      on = (sy & 1) == 0 && ((x & 3) == ((sy & 2) ? 2 : 0));
+#else
+      int d = y - line_y;
+      if (d <= depth / 2) {
+        on = ((x & 1) == 0) && ((sy & 1) == 0);
+      } else {
+        on = (sy & 1) == 0 && ((x & 3) == ((sy & 2) ? 2 : 0));
+      }
+#endif
+      if (!on) continue;
+#if defined(PBL_ROUND)
+      GBitmapDataRowInfo row = gbitmap_get_data_row_info(fb, sy);
+      if (x >= row.min_x && x <= row.max_x) fb_put_pixel(row, x, color);
+#else
+      if (x >= fb_x0 && x <= fb_x1) {
+        GBitmapDataRowInfo row = {.data = fb_data + sy * fb_stride, .min_x = fb_x0, .max_x = fb_x1};
+        fb_put_pixel(row, x, color);
+      }
+#endif
+    }
+  }
+  graphics_release_frame_buffer(ctx, fb);
 }
 
 // Shade between today and yesterday at the same hour: warm where today is warmer, cool where colder.
@@ -1186,9 +1506,23 @@ static void draw_line(GContext *ctx, const Theme *t) {
       set_thermal_stroke_band(ctx, t, band);
       prev_band = band;
     }
-    graphics_draw_line(ctx,
-                       GPoint(LAYOUT.plot.x + s_col_mid[i], LAYOUT.plot.y + s_face.hours[i].temp_y),
-                       GPoint(LAYOUT.plot.x + s_col_mid[i + 1], LAYOUT.plot.y + s_face.hours[i + 1].temp_y));
+    int x0 = s_col_mid[i];
+    int x1 = s_col_mid[i + 1];
+    int p0 = s_face.hours[i > 0 ? i - 1 : i].temp_y;
+    int p1 = s_face.hours[i].temp_y;
+    int p2 = s_face.hours[i + 1].temp_y;
+    int p3 = s_face.hours[i + 2 < n ? i + 2 : i + 1].temp_y;
+    int steps = (x1 - x0 >= 4) ? 4 : 1;
+    int lx = LAYOUT.plot.x + x0;
+    int ly = LAYOUT.plot.y + p1;
+    int s;
+    for (s = 1; s <= steps; s++) {
+      int nx = LAYOUT.plot.x + x0 + ((x1 - x0) * s) / steps;
+      int ny = LAYOUT.plot.y + (s == steps ? p2 : catmull_rom(p0, p1, p2, p3, (s * 256) / steps));
+      graphics_draw_line(ctx, GPoint(lx, ly), GPoint(nx, ny));
+      lx = nx;
+      ly = ny;
+    }
   }
   graphics_context_set_stroke_width(ctx, 1);
 }
@@ -1397,6 +1731,49 @@ static void draw_now_tag(GContext *ctx, const Theme *t, int x, int y, time_t now
   graphics_fill_rect(ctx, GRect(tx, ty, w, h), 4, GCornersAll);
   draw_text(ctx, text, font, GRect(tx + pad_x, ty + text_dy, size.w + 2, text_h),
             GTextAlignmentLeft, t->bg);
+}
+
+// Gently veils past hours (left of `now`) with a 25% ordered dither in the background color
+// so the upcoming forecast stands out visually without invalidating the static chart cache.
+static __attribute__((noinline)) void fade_past(GContext *ctx, const Theme *t, int px) {
+  if (px <= 1) return;
+  GBitmap *fb = graphics_capture_frame_buffer(ctx);
+  if (!fb) return;
+  GRect fb_bounds = gbitmap_get_bounds(fb);
+#if !defined(PBL_ROUND)
+  uint8_t *fb_data = gbitmap_get_data(fb);
+  uint16_t fb_stride = gbitmap_get_bytes_per_row(fb);
+  int fb_x0 = fb_bounds.origin.x;
+  int fb_x1 = fb_bounds.origin.x + fb_bounds.size.w - 1;
+#endif
+  int fb_y0 = fb_bounds.origin.y;
+  int fb_y1 = fb_bounds.origin.y + fb_bounds.size.h;
+  int x_start = LAYOUT.plot.x;
+  int x_end = LAYOUT.plot.x + px;
+  int y_start = LAYOUT.cloud.y;
+  int y_end = LAYOUT.precip.y + LAYOUT.precip.h;
+  if (y_start < fb_y0) y_start = fb_y0;
+  if (y_end > fb_y1) y_end = fb_y1;
+  uint8_t bg = t->bg.argb;
+  int y;
+  for (y = y_start; y < y_end; y++) {
+    if ((y & 1) == 0) continue;
+#if defined(PBL_ROUND)
+    GBitmapDataRowInfo row = gbitmap_get_data_row_info(fb, y);
+    int x0 = x_start > row.min_x ? x_start : row.min_x;
+    int x1 = x_end - 1 < row.max_x ? x_end - 1 : row.max_x;
+#else
+    GBitmapDataRowInfo row = {.data = fb_data + y * fb_stride, .min_x = fb_x0, .max_x = fb_x1};
+    int x0 = x_start > fb_x0 ? x_start : fb_x0;
+    int x1 = x_end - 1 < fb_x1 ? x_end - 1 : fb_x1;
+#endif
+    if ((x0 & 1) == 0) x0 += 1;
+    int x;
+    for (x = x0; x <= x1; x += 2) {
+      fb_put_pixel(row, x, bg);
+    }
+  }
+  graphics_release_frame_buffer(ctx, fb);
 }
 
 static void draw_now(GContext *ctx, const Theme *t, time_t now) {
@@ -1677,16 +2054,39 @@ static void draw_freezing_line(GContext *ctx, const Theme *t) {
   }
 }
 
+// Softens the four outer corners of the chart card so night bands blend cleanly into the dial.
+static void round_chart_corners(GContext *ctx, const Theme *t) {
+  int x0 = LAYOUT.plot.x;
+  int x1 = LAYOUT.plot.x + LAYOUT.plot.w - 1;
+  int y0 = LAYOUT.cloud.y;
+  int y1 = LAYOUT.precip.y + LAYOUT.precip.h - 1;
+#if defined(PBL_ROUND)
+  static const int8_t TRIM[4] = {4, 2, 1, 1};
+  int rows = 4;
+#else
+  static const int8_t TRIM[2] = {2, 1};
+  int rows = 2;
+#endif
+  int r;
+  for (r = 0; r < rows; r++) {
+    int w = TRIM[r];
+    fill_rect(ctx, x0, y0 + r, w, 1, t->bg);
+    fill_rect(ctx, x1 - w + 1, y0 + r, w, 1, t->bg);
+    fill_rect(ctx, x0, y1 - r, w, 1, t->bg);
+    fill_rect(ctx, x1 - w + 1, y1 - r, w, 1, t->bg);
+  }
+}
+
 static void draw_static_chart(GContext *ctx, const Theme *t) {
   draw_night(ctx, t);
+  draw_horizon_wash(ctx, t);
   draw_sky(ctx, t);
   draw_fronts(ctx, t);
   draw_freezing_line(ctx, t);
   draw_line(ctx, t);
-  draw_wind(ctx, t);
+  if (!s_face.scenic) draw_wind(ctx, t);
   draw_precip(ctx, t);
-  draw_day_labels(ctx, t);
-  draw_hour_labels(ctx, t);
+  round_chart_corners(ctx, t);
 }
 
 #if !defined(PBL_PLATFORM_APLITE)
@@ -1743,7 +2143,8 @@ static void capture_chart_cache(GContext *ctx, const Theme *t) {
 }
 #endif
 
-static void draw_chart(GContext *ctx, const Theme *t, time_t now, bool cleared) {
+static __attribute__((noinline)) void draw_chart(GContext *ctx, const Theme *t, time_t now,
+                                                 bool cleared) {
   if (s_chart_cache && s_chart_cache_valid) {
     graphics_draw_bitmap_in_rect(ctx, s_chart_cache, GRect(CHART_X, CHART_Y, CHART_W, CHART_H));
   } else {
@@ -1753,6 +2154,10 @@ static void draw_chart(GContext *ctx, const Theme *t, time_t now, bool cleared) 
     capture_chart_cache(ctx, t);
 #endif
   }
+  int px = now_px(now);
+  if (px >= 0) fade_past(ctx, t, px);
+  draw_day_labels(ctx, t);
+  draw_hour_labels(ctx, t);
   draw_now(ctx, t, now);
 }
 
@@ -1818,16 +2223,20 @@ void face_deinit(void) {
   s_time_font = NULL;
 }
 
-static void draw_time_at(GContext *ctx, const Theme *t, struct tm *local, int box_y, bool h24) {
+static __attribute__((noinline)) void draw_time_at(GContext *ctx, const Theme *t, struct tm *local,
+                                                   int box_y, bool h24) {
+  char hour_str[4];
+  char hc_str[5];
+  char min_str[4];
   char text[8];
   const char *ampm = NULL;
   GSize am_size = GSizeZero;
   if (h24) {
-    snprintf(text, sizeof(text), "%02d:%02d", local->tm_hour, local->tm_min);
+    snprintf(hour_str, sizeof(hour_str), "%02d", local->tm_hour);
   } else {
     int hour = local->tm_hour % 12;
     if (hour == 0) hour = 12;
-    snprintf(text, sizeof(text), "%d:%02d", hour, local->tm_min);
+    snprintf(hour_str, sizeof(hour_str), "%d", hour);
     if (local->tm_hour < 12) {
       ampm = "AM";
       am_size = s_am_size;
@@ -1836,6 +2245,10 @@ static void draw_time_at(GContext *ctx, const Theme *t, struct tm *local, int bo
       am_size = s_pm_size;
     }
   }
+  snprintf(hc_str, sizeof(hc_str), "%s:", hour_str);
+  snprintf(min_str, sizeof(min_str), "%02d", local->tm_min);
+  snprintf(text, sizeof(text), "%s:%s", hour_str, min_str);
+
   GFont time_font = s_time_font ? s_time_font : fonts_get_system_font(FONT_KEY_LECO_42_NUMBERS);
   GSize time_size = graphics_text_layout_get_content_size(
       text, time_font, GRect(0, 0, 300, 100), GTextOverflowModeWordWrap, GTextAlignmentLeft);
@@ -1847,8 +2260,24 @@ static void draw_time_at(GContext *ctx, const Theme *t, struct tm *local, int bo
   }
   // The font's box has empty space above the digits; the layout's time box is the digits.
   int y = box_y - TIME_TOP_PAD;
+#if defined(PBL_COLOR)
+  // Two-tone time styling: bold hours, accent colon, softer minutes.
+  GSize h_size = graphics_text_layout_get_content_size(
+      hour_str, time_font, GRect(0, 0, 150, 100), GTextOverflowModeWordWrap, GTextAlignmentLeft);
+  GSize hc_size = graphics_text_layout_get_content_size(
+      hc_str, time_font, GRect(0, 0, 150, 100), GTextOverflowModeWordWrap, GTextAlignmentLeft);
+  draw_text(ctx, hour_str, time_font, GRect(x, y, h_size.w + 4, time_size.h + 4),
+            GTextAlignmentLeft, t->text);
+  draw_text(ctx, ":", time_font, GRect(x + h_size.w, y, hc_size.w - h_size.w + 4, time_size.h + 4),
+            GTextAlignmentLeft, t->accent);
+  draw_text(ctx, min_str, time_font,
+            GRect(x + hc_size.w, y, time_size.w - hc_size.w + 4, time_size.h + 4),
+            GTextAlignmentLeft, t->time_min);
+#else
+  (void)hc_str;
   draw_text(ctx, text, time_font, GRect(x, y, time_size.w + 4, time_size.h + 4), GTextAlignmentLeft,
             t->text);
+#endif
   if (ampm) {
     GFont small = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
     draw_text(ctx, ampm, small,
@@ -1860,8 +2289,8 @@ static void draw_time_at(GContext *ctx, const Theme *t, struct tm *local, int bo
 
 // One line under (or above on round screens) the time: the date and place, dropping the place when
 // it does not fit. Shows the current temperature too when the chart is hidden (Quick View) or expired.
-static void draw_meta_at(GContext *ctx, const Theme *t, struct tm *local, time_t now, int box_y,
-                         bool force_temp) {
+static __attribute__((noinline)) void draw_meta_at(GContext *ctx, const Theme *t, struct tm *local,
+                                                   time_t now, int box_y, bool force_temp) {
   const char *wday = (local->tm_wday >= 0 && local->tm_wday <= 6) ? WEEKDAYS[local->tm_wday] : "";
 #if FACE_LARGE_SCREEN
   GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_18);
@@ -2355,6 +2784,27 @@ static void draw_quick_view(GContext *ctx, const Theme *t, GRect area, struct tm
 }
 #endif
 
+#if defined(PBL_ROUND)
+// Whisper-thin perimeter battery arc around round dials (Gabbro & Chalk) so the composition
+// embraces the circular bezel — and keeps battery quietly visible even in Scenic mode.
+static __attribute__((noinline)) void draw_bezel_arc(GContext *ctx, const Theme *t, GRect bounds) {
+  BatteryChargeState charge = battery_state_service_peek();
+  s_last_charge_pct = charge.charge_percent;
+  s_last_charging = charge.is_charging;
+  GRect ring = grect_inset(bounds, GEdgeInsets(2));
+  graphics_context_set_antialiased(ctx, true);
+  graphics_context_set_fill_color(ctx, t->bezel_track);
+  graphics_fill_radial(ctx, ring, GOvalScaleModeFitCircle, 2, 0, TRIG_MAX_ANGLE);
+  bool low = charge.charge_percent <= 20 && !charge.is_charging;
+  GColor fill = charge.is_charging ? GColorIslamicGreen : (low ? GColorRed : t->accent);
+  int32_t sweep = (TRIG_MAX_ANGLE * (int32_t)charge.charge_percent) / 100;
+  if (sweep > 0) {
+    graphics_context_set_fill_color(ctx, fill);
+    graphics_fill_radial(ctx, ring, GOvalScaleModeFitCircle, 2, 0, sweep);
+  }
+}
+#endif
+
 static void record_slot_state(time_t now, uint8_t slot) {
   if (slot_uses_hour(slot)) s_last_hour_now = hour_now(now);
   if (slot == SLOT_FEELS) s_last_feels_now = feels_now(now);
@@ -2409,7 +2859,7 @@ void face_paint(Layer *layer, GContext *ctx) {
     if (!full) fill_rect(ctx, LAYOUT.meta.x, LAYOUT.meta.y, LAYOUT.meta.w, LAYOUT.meta.h, t->bg);
     draw_meta_at(ctx, t, &local, now, LAYOUT.meta.y, false);
   }
-  if (dirty & FACE_DIRTY_STEPS) {
+  if ((dirty & FACE_DIRTY_STEPS) && !s_face.scenic) {
     if (!full) {
       fill_rect(ctx, LAYOUT.steps.x, LAYOUT.steps.y - 1, LAYOUT.steps.w, LAYOUT.steps.h + 2, t->bg);
     }
@@ -2417,13 +2867,18 @@ void face_paint(Layer *layer, GContext *ctx) {
     record_slot_state(now, s_top_left);
   }
   if (dirty & FACE_DIRTY_BATTERY) {
-    if (!full) {
-      fill_rect(ctx, LAYOUT.battery.x, LAYOUT.battery.y - 1, LAYOUT.battery.w, LAYOUT.battery.h + 2,
-                t->bg);
+    if (!s_face.scenic) {
+      if (!full) {
+        fill_rect(ctx, LAYOUT.battery.x, LAYOUT.battery.y - 1, LAYOUT.battery.w,
+                  LAYOUT.battery.h + 2, t->bg);
+      }
+      draw_battery(ctx, t);
     }
-    draw_battery(ctx, t);
+#if defined(PBL_ROUND)
+    draw_bezel_arc(ctx, t, bounds);
+#endif
   }
-  if (dirty & FACE_DIRTY_TOP_CENTER) {
+  if ((dirty & FACE_DIRTY_TOP_CENTER) && !s_face.scenic) {
     if (!full) {
       fill_rect(ctx, LAYOUT.windnow.x, LAYOUT.windnow.y - 1, LAYOUT.windnow.w, LAYOUT.windnow.h + 2,
                 t->bg);
