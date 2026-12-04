@@ -22,7 +22,8 @@ var MONO_FLAG = 0x20;
 var BT_ALERT_FLAG = 0x40;
 var FEELS_CHART_FLAG = 0x80;
 // Byte 42 packs sun event count in low nibble (0..8) and extended theme/style in high nibble:
-// bits 4..6 = extended theme (0 = dark/light/mono from byte 2, 1 = paper, 2 = blueprint, 3 = dusk),
+// bits 4..5 = extended theme (0 = dark/light/mono from byte 2, 1 = paper, 2 = blueprint, 3 = dusk),
+// bit 6 = plain single-color time numbers flag,
 // bit 7 = scenic (minimal) layout flag.
 var EXT_THEME_CODES = {
   paper: 1,
@@ -34,6 +35,7 @@ var EXT_THEME_NAMES = {
   2: 'blueprint',
   3: 'dusk'
 };
+var PLAIN_TIME_FLAG = 0x40;
 var SCENIC_FLAG = 0x80;
 
 var SLOT_NAMES = ['wind', 'updated', 'steps', 'feels', 'humidity', 'uv', 'sun', 'off'];
@@ -78,12 +80,12 @@ var RECT_144 = {
   windnow: {x: 46, y: 0, w: 48, h: 15},
   battery: {x: 94, y: 0, w: 48, h: 15},
   cloud: {x: 5, y: 17, w: 134, h: 12},
-  plot: {x: 5, y: 30, w: 134, h: 56},
-  wind: {x: 5, y: 87, w: 134, h: 12},
-  precip: {x: 5, y: 100, w: 134, h: 12},
-  time: {x: 0, y: 117, w: 144, h: 34},
-  meta: {x: 4, y: 153, w: 136, h: 15},
-  bluetooth: {x: 11, y: 134, r: 4},
+  plot: {x: 5, y: 30, w: 134, h: 52},
+  wind: {x: 5, y: 83, w: 134, h: 12},
+  precip: {x: 5, y: 96, w: 134, h: 12},
+  time: {x: 0, y: 113, w: 144, h: 34},
+  meta: {x: 4, y: 152, w: 136, h: 15},
+  bluetooth: {x: 11, y: 130, r: 4},
   inset: 11,
   frontMaxPx: 9
 };
@@ -98,11 +100,11 @@ var LAYOUTS = {
     windnow: {x: 67, y: 23, w: 36, h: 14},
     battery: {x: 103, y: 23, w: 40, h: 14},
     cloud: {x: 22, y: 38, w: 136, h: 11},
-    plot: {x: 22, y: 50, w: 136, h: 47},
-    wind: {x: 22, y: 98, w: 136, h: 11},
-    precip: {x: 22, y: 110, w: 136, h: 11},
-    meta: {x: 26, y: 123, w: 128, h: 15},
-    time: {x: 45, y: 139, w: 90, h: 24},
+    plot: {x: 15, y: 50, w: 150, h: 43},
+    wind: {x: 15, y: 94, w: 150, h: 11},
+    precip: {x: 15, y: 106, w: 150, h: 11},
+    meta: {x: 26, y: 120, w: 128, h: 15},
+    time: {x: 47, y: 140, w: 86, h: 24},
     bluetooth: {x: 90, y: 11, r: 3},
     inset: 10,
     frontMaxPx: 8
@@ -112,12 +114,12 @@ var LAYOUTS = {
     windnow: {x: 70, y: 1, w: 60, h: 16},
     battery: {x: 130, y: 1, w: 60, h: 16},
     cloud: {x: 10, y: 20, w: 180, h: 16},
-    plot: {x: 10, y: 37, w: 180, h: 78},
-    wind: {x: 10, y: 116, w: 180, h: 14},
-    precip: {x: 10, y: 131, w: 180, h: 15},
-    time: {x: 0, y: 151, w: 200, h: 52},
+    plot: {x: 10, y: 37, w: 180, h: 74},
+    wind: {x: 10, y: 112, w: 180, h: 14},
+    precip: {x: 10, y: 127, w: 180, h: 15},
+    time: {x: 0, y: 147, w: 200, h: 52},
     meta: {x: 10, y: 206, w: 180, h: 19},
-    bluetooth: {x: 14, y: 177, r: 4},
+    bluetooth: {x: 14, y: 173, r: 4},
     inset: 14
   },
   gabbro: {
@@ -127,12 +129,12 @@ var LAYOUTS = {
     steps: {x: 50, y: 36, w: 48, h: 16},
     windnow: {x: 98, y: 36, w: 60, h: 16},
     battery: {x: 158, y: 36, w: 52, h: 16},
-    cloud: {x: 36, y: 56, w: 188, h: 15},
-    plot: {x: 36, y: 72, w: 188, h: 74},
-    wind: {x: 36, y: 147, w: 188, h: 13},
-    precip: {x: 36, y: 161, w: 188, h: 15},
-    meta: {x: 40, y: 178, w: 180, h: 19},
-    time: {x: 60, y: 197, w: 140, h: 34},
+    cloud: {x: 32, y: 55, w: 196, h: 15},
+    plot: {x: 22, y: 71, w: 216, h: 68},
+    wind: {x: 22, y: 140, w: 216, h: 13},
+    precip: {x: 22, y: 154, w: 216, h: 15},
+    meta: {x: 40, y: 174, w: 180, h: 19},
+    time: {x: 64, y: 200, w: 132, h: 34},
     bluetooth: {x: 130, y: 22, r: 4},
     inset: 11
   }
@@ -658,8 +660,9 @@ function buildFrame(forecastValue, settings, platform, nowUnix) {
   var centerSlot = slotCode(settings.topLine, SLOT_CODES.wind);
   var leftSlot = slotCode(settings.topLeft, SLOT_CODES.steps);
   o = putU8(bytes, o, (centerSlot & 0x0F) | ((leftSlot & 0x0F) << 4));
+  var plainTimeFlag = settings.timeStyle === 'plain' ? PLAIN_TIME_FLAG : 0;
   var scenicFlag = settings.style === 'scenic' ? SCENIC_FLAG : 0;
-  o = putU8(bytes, o, (sunEvents.length & 0x0F) | ((extTheme & 0x07) << 4) | scenicFlag);
+  o = putU8(bytes, o, (sunEvents.length & 0x0F) | ((extTheme & 0x03) << 4) | plainTimeFlag | scenicFlag);
   o = putU8(bytes, o, currentFeels);
 
   for (i = 0; i < hourRecs.length; i++) {
@@ -701,7 +704,8 @@ function unpackFrame(bytes) {
   var slotsByte = bytes[41];
   var sunMeta = bytes[42];
   var sunCount = sunMeta & 0x0F;
-  var extThemeCode = (sunMeta >> 4) & 0x07;
+  var extThemeCode = (sunMeta >> 4) & 0x03;
+  var plainTime = (sunMeta & PLAIN_TIME_FLAG) !== 0;
   var scenic = (sunMeta & SCENIC_FLAG) !== 0;
   var currentFeels = bytes[43] > 127 ? bytes[43] - 256 : bytes[43];
   var expect = HEADER_BYTES + hourCount * HOUR_BYTES + dayCount * DAY_BYTES + sunCount * 4;
@@ -765,6 +769,7 @@ function unpackFrame(bytes) {
     unit: (unitByte & 15) === 2 ? 'C' : 'F',
     theme: theme,
     style: scenic ? 'scenic' : 'full',
+    timeStyle: plainTime ? 'plain' : 'twotone',
     btAlert: (unitByte & BT_ALERT_FLAG) !== 0,
     tempMode: (unitByte & FEELS_CHART_FLAG) !== 0 ? 'feels' : 'actual',
     topLine: slotName(slotsByte & 0x0F, 'wind'),

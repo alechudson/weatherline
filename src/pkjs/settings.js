@@ -5,6 +5,7 @@ var TOP_LINE_CHOICES = ['wind', 'updated', 'feels', 'humidity', 'uv', 'sun', 'of
 
 var THEMES = ['dark', 'light', 'mono', 'paper', 'blueprint', 'dusk'];
 var STYLES = ['full', 'scenic'];
+var TIME_STYLES = ['twotone', 'plain'];
 
 function isNum(value) {
   return typeof value === 'number' && isFinite(value);
@@ -18,6 +19,7 @@ function defaults() {
     refreshMin: 60,
     theme: 'dark',
     style: 'full',
+    timeStyle: 'twotone',
     topLeft: 'steps',
     topLine: 'wind',
     btAlert: false,
@@ -37,6 +39,7 @@ function normalize(raw) {
   if (raw.tempMode === 'actual' || raw.tempMode === 'feels') out.tempMode = raw.tempMode;
   if (THEMES.indexOf(raw.theme) >= 0) out.theme = raw.theme;
   if (STYLES.indexOf(raw.style) >= 0) out.style = raw.style;
+  if (TIME_STYLES.indexOf(raw.timeStyle) >= 0) out.timeStyle = raw.timeStyle;
   if (raw.refreshMin === 30 || raw.refreshMin === 45 || raw.refreshMin === 60
       || raw.refreshMin === 120 || raw.refreshMin === 180) {
     out.refreshMin = raw.refreshMin;
@@ -200,6 +203,10 @@ function configPage(settings) {
       {value: 'full', label: 'Full'},
       {value: 'scenic', label: 'Scenic'}
     ], s.style)
+    + group('Time numbers', 'Two-tone highlights hours and colon; Plain draws all digits in one solid color (white on dark themes).', 'timeStyle', [
+      {value: 'twotone', label: 'Two-tone'},
+      {value: 'plain', label: 'Plain'}
+    ], s.timeStyle)
     + '<fieldset><legend>Top row</legend>'
     + '<p class="hint">Pick what appears in the top left and center slots beside the battery.</p>'
     + '<div class="row">'
@@ -280,12 +287,13 @@ function configPage(settings) {
     + 'var refreshMin=Number(document.querySelector("input[name=refreshMin]:checked").value);'
     + 'var theme=document.querySelector("input[name=theme]:checked").value;'
     + 'var style=document.querySelector("input[name=style]:checked").value;'
+    + 'var timeStyle=document.querySelector("input[name=timeStyle]:checked").value;'
     + 'var topLeft=document.querySelector("select[name=topLeft]").value;'
     + 'var topLine=document.querySelector("select[name=topLine]").value;'
     + 'var btAlert=document.querySelector("input[name=btAlert]:checked").value==="on";'
     + 'var locationMode=document.querySelector("input[name=locationMode]:checked").value;'
     + 'var fixedQuery=(locationMode==="fixed"&&(dirtyQuery||fixedLat===null||fixedLon===null))?locInput.value.trim():"";'
-    + 'var payload={days:days,unit:unit,tempMode:tempMode,refreshMin:refreshMin,theme:theme,style:style,'
+    + 'var payload={days:days,unit:unit,tempMode:tempMode,refreshMin:refreshMin,theme:theme,style:style,timeStyle:timeStyle,'
     + 'topLeft:topLeft,topLine:topLine,btAlert:btAlert,locationMode:locationMode,'
     + 'fixedLat:fixedLat,fixedLon:fixedLon,fixedPlace:fixedPlace,fixedQuery:fixedQuery};'
     + 'location.href="pebblejs://close#"+encodeURIComponent(JSON.stringify(payload));'
