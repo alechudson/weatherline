@@ -66,12 +66,30 @@
 #define TIME_CLEAR_H (LAYOUT.time.h + 2)
 #endif
 
+#if defined(PBL_PLATFORM_GABBRO)
+#define ROUND_W 260
+#elif defined(PBL_PLATFORM_CHALK)
+#define ROUND_W 180
+#endif
+
 // Chart bounding box including the 5px radius of the now ring at the left/right edges
-// and the 2px mono night bar beneath the precipitation lane.
+// and the 2px mono night bar beneath the precipitation lane. On round displays the chart
+// bleeds edge-to-edge to the circular bezel ring.
+#if defined(PBL_ROUND)
+#define CHART_X 0
+#define CHART_Y (LAYOUT.cloud.y)
+#define CHART_W ROUND_W
+#define CHART_H (LAYOUT.precip.y + LAYOUT.precip.h + 2 - LAYOUT.cloud.y)
+#define BLEED_X0 0
+#define BLEED_X1 ROUND_W
+#else
 #define CHART_X (LAYOUT.plot.x - 5)
 #define CHART_Y (LAYOUT.cloud.y)
 #define CHART_W (LAYOUT.plot.w + 10)
 #define CHART_H (LAYOUT.precip.y + LAYOUT.precip.h + 2 - LAYOUT.cloud.y)
+#define BLEED_X0 (LAYOUT.plot.x)
+#define BLEED_X1 (LAYOUT.plot.x + LAYOUT.plot.w)
+#endif
 
 // Keep cloud_h and wind_h as plain bytes so field_at_step() can stride across them.
 typedef struct {
@@ -104,6 +122,7 @@ typedef struct {
   bool light;
   bool mono;
   bool scenic;
+  bool plain_time;
   bool metric;
   bool bt_alert;
   bool feels_chart;
@@ -564,7 +583,7 @@ static BlobHash hash_chart(const uint8_t *data) {
   uint8_t hour_count = data[3];
   uint8_t day_count = data[22];
   uint8_t freeze_y = data[40];
-  uint8_t style_meta = data[42] & 0xF0;
+  uint8_t style_meta = data[42] & 0xB0;
   hash_update(&h, &flags, 1);
   hash_update(&h, &hour_count, 1);
   hash_update(&h, data + 8, 4);   // window_start
@@ -589,7 +608,8 @@ static bool validate_frame(const uint8_t *data, int len) {
   uint8_t hour_count = data[3];
   uint8_t day_count = data[22];
   uint8_t sun_count = data[42] & 0x0F;
-  if (hour_count > FACE_MAX_HOURS || day_count > FACE_MAX_DAYS || sun_count > FACE_MAX_SUNS) {
+  if (hour_count == 0 || hour_count > FACE_MAX_HOURS || day_count > FACE_MAX_DAYS
+      || sun_count > FACE_MAX_SUNS) {
     return false;
   }
   int expect = FACE_HEADER_BYTES + (int)hour_count * FACE_HOUR_BYTES
@@ -606,11 +626,12 @@ static void unpack_valid(Face *face, const uint8_t *data) {
   uint8_t slots = data[41];
   uint8_t sun_meta = data[42];
   uint8_t sun_count = sun_meta & 0x0F;
-  uint8_t ext_theme = (sun_meta >> 4) & 0x07;
+  uint8_t ext_theme = (sun_meta >> 4) & 0x03;
 
   face->ok = true;
   face->light = (data[2] & FACE_LIGHT_FLAG) != 0;
   face->mono = !face->light && (data[2] & FACE_MONO_FLAG) != 0;
+  face->plain_time = (sun_meta & 0x40) != 0;
   face->scenic = (sun_meta & 0x80) != 0;
   if (ext_theme >= 1 && ext_theme <= 3) {
     face->theme = (uint8_t)(ext_theme + 2);
@@ -757,6 +778,7 @@ uint8_t face_set_frame(const uint8_t *data, int len) {
   bool prev_ok = s_face.ok;
   uint8_t prev_theme = s_face.theme;
   bool prev_scenic = s_face.scenic;
+  bool prev_plain_time = s_face.plain_time;
   uint32_t prev_fetched_at = s_face.fetched_at;
   uint32_t prev_window_end = s_face.window_end;
   int16_t prev_current_deg = s_face.current_deg;
@@ -796,6 +818,7 @@ uint8_t face_set_frame(const uint8_t *data, int len) {
   bool feels_changed = prev_current_feels != s_face.current_feels;
 
   uint8_t mask = pref_dirty;
+  if (s_face.plain_time != prev_plain_time) mask |= FACE_DIRTY_TIME;
   if (now_changed) mask |= FACE_DIRTY_CHART;
   if (meta_changed) mask |= FACE_DIRTY_META;
   if (slot_frame_changed(s_top_left, chart_changed, fetched_changed, feels_changed, sun_changed)) {
@@ -1009,17 +1032,18 @@ static void draw_night(GContext *ctx, const Theme *t) {
     while (j < n && s_face.hours[j].night) j += 1;
     int x0 = column_x(i, n, w);
     int x1 = column_x(j, n, w);
+    int sx0 = x0 == 0 ? BLEED_X0 : LAYOUT.plot.x + x0;
+    int sx1 = x1 == w ? BLEED_X1 : LAYOUT.plot.x + x1;
     if (t->night_bar) {
-      fill_rect(ctx, LAYOUT.plot.x + x0, bottom, x1 - x0, 2, t->sky_night);
+      fill_rect(ctx, sx0, bottom, sx1 - sx0, 2, t->sky_night);
     } else {
 #if defined(PBL_COLOR)
       // Dusk and dawn fade over a few columns instead of starting with a hard edge. The
-      // chart's own sides stay square.
+      // chart's own sides stay square (or bleed cleanly to the circular bezel).
       int fade_l = x0 > 0 ? NIGHT_FADE : 0;
       int fade_r = x1 < w ? NIGHT_FADE : 0;
       if (fade_l + fade_r > x1 - x0) fade_l = fade_r = 0;
-      fill_rect(ctx, LAYOUT.plot.x + x0 + fade_l, top, x1 - x0 - fade_l - fade_r, bottom - top,
-                t->sky_night);
+      fill_rect(ctx, sx0 + fade_l, top, sx1 - sx0 - fade_l - fade_r, bottom - top, t->sky_night);
       if (fade_l || fade_r) any_fade = true;
 #endif
     }
@@ -1121,10 +1145,12 @@ static void draw_celestial(GContext *ctx, const Theme *t) {
     int x1 = LAYOUT.plot.x + column_x(j, n, w);
     int span = x1 - x0;
     int mx = x0 + span / 2;
+    int star_x0 = (i == 0 ? BLEED_X0 : x0) + 3;
+    int star_x1 = (j == n ? BLEED_X1 : x1) - 3;
     graphics_context_set_stroke_color(ctx, t->muted);
     // Scatter deterministic 1px stars across the clear night stretch, away from the moon.
     int sx;
-    for (sx = x0 + 3; sx < x1 - 3; sx += 7) {
+    for (sx = star_x0; sx < star_x1; sx += 7) {
       if (span >= 14 && sx >= mx - 4 && sx <= mx + 4) continue;
       int hash = (sx * 37 + i * 19) & 0x7F;
       int sy = top + 1 + (hash % (lane > 4 ? lane - 3 : 1));
@@ -1175,22 +1201,25 @@ static void draw_clouds(GContext *ctx, const Theme *t) {
   int start_pass = 0;
 #endif
   for (pass = start_pass; pass < 2; pass++) {
-    int px;
+    int sx;
     int k = 0;
     int idx = 0;
     GColor col = pass < 0 ? t->cloud_back : (pass == 0 ? t->cloud_rim : t->sky_cloud);
     graphics_context_set_fill_color(ctx, col);
-    for (px = 0; px < w; px += step, k++) {
+    for (sx = BLEED_X0; sx < BLEED_X1; sx += step, k++) {
+      int px = sx - LAYOUT.plot.x;
+      if (px < 0) px = 0;
+      else if (px >= w) px = w - 1;
       int c = field_at_step(px, &idx, &s_face.hours[0].cloud_h, sizeof(FaceHour));
       int r = (c * max_r + lane / 2) / lane;
       if (r >= 3) r += BILLOW[k % (int)ARRAY_LENGTH(BILLOW)];
       if (r < 2) continue;
       int ox = pass < 0 ? 2 : 0;
       int oy = pass < 0 ? -1 : 0;
-      // Keep each puff inside the chart's width.
-      int x = LAYOUT.plot.x + px + ox;
-      if (x < LAYOUT.plot.x + r) x = LAYOUT.plot.x + r;
-      if (x > LAYOUT.plot.x + w - 1 - r) x = LAYOUT.plot.x + w - 1 - r;
+      // Keep each puff inside the chart's bleed width.
+      int x = sx + ox;
+      if (x < BLEED_X0 + r) x = BLEED_X0 + r;
+      if (x > BLEED_X1 - 1 - r) x = BLEED_X1 - 1 - r;
       int y = floor_y - r + oy;
       if (y - r < LAYOUT.cloud.y) y = LAYOUT.cloud.y + r;
       int rr = pass <= 0 ? r : r - 1;
@@ -1199,8 +1228,8 @@ static void draw_clouds(GContext *ctx, const Theme *t) {
       // Square off the bottom half so the bank sits flat on the floor.
       int left = x - rr;
       int right = x + rr;
-      if (left < LAYOUT.plot.x) left = LAYOUT.plot.x;
-      if (right > LAYOUT.plot.x + w - 1) right = LAYOUT.plot.x + w - 1;
+      if (left < BLEED_X0) left = BLEED_X0;
+      if (right > BLEED_X1 - 1) right = BLEED_X1 - 1;
       if (pass != 0 && right >= left) {
         graphics_fill_rect(ctx, GRect(left, y, right - left + 1, floor_y - y), 0, GCornerNone);
       }
@@ -1295,12 +1324,14 @@ static __attribute__((noinline)) void draw_horizon_wash(GContext *ctx, const The
 #endif
   uint8_t color = t->wash.argb;
   int plot_h = LAYOUT.plot.h;
-  int px;
+  int x;
   int idx = 0;
-  for (px = 0; px < LAYOUT.plot.w; px++) {
+  for (x = BLEED_X0; x < BLEED_X1; x++) {
+    int px = x - LAYOUT.plot.x;
+    if (px < 0) px = 0;
+    else if (px >= LAYOUT.plot.w) px = LAYOUT.plot.w - 1;
     bool known;
     int line_y = row_at_step(px, &idx, false, &known);
-    int x = LAYOUT.plot.x + px;
     int y_end = line_y + depth;
     if (y_end > plot_h) y_end = plot_h;
     int y;
@@ -1367,13 +1398,16 @@ static __attribute__((noinline)) void draw_fronts(GContext *ctx, const Theme *t)
     int fb_x0 = fb_bounds.origin.x;
     int fb_x1 = fb_bounds.origin.x + fb_bounds.size.w - 1;
 #endif
-    for (px = 0; px < LAYOUT.plot.w; px++) {
+    for (px = BLEED_X0; px < BLEED_X1; px++) {
+      int x = px;
+      int cpx = x - LAYOUT.plot.x;
+      if (cpx < 0) cpx = 0;
+      else if (cpx >= LAYOUT.plot.w) cpx = LAYOUT.plot.w - 1;
       bool known_now;
       bool known_prev;
-      int now_y = row_at_step(px, &idx, false, &known_now);
-      int prev_y = row_at_step(px, &idx, true, &known_prev);
+      int now_y = row_at_step(cpx, &idx, false, &known_now);
+      int prev_y = row_at_step(cpx, &idx, true, &known_prev);
       if (!known_prev) continue;
-      int x = LAYOUT.plot.x + px;
       int y0;
       int y1;
       bool striped = false;
@@ -1430,13 +1464,16 @@ static __attribute__((noinline)) void draw_fronts(GContext *ctx, const Theme *t)
   }
 
   graphics_context_set_antialiased(ctx, false);
-  for (px = 0; px < LAYOUT.plot.w; px++) {
+  for (px = BLEED_X0; px < BLEED_X1; px++) {
+    int x = px;
+    int cpx = x - LAYOUT.plot.x;
+    if (cpx < 0) cpx = 0;
+    else if (cpx >= LAYOUT.plot.w) cpx = LAYOUT.plot.w - 1;
     bool known_now;
     bool known_prev;
-    int now_y = row_at_step(px, &idx, false, &known_now);
-    int prev_y = row_at_step(px, &idx, true, &known_prev);
+    int now_y = row_at_step(cpx, &idx, false, &known_now);
+    int prev_y = row_at_step(cpx, &idx, true, &known_prev);
     if (!known_prev) continue;
-    int x = LAYOUT.plot.x + px;
     int y0;
     int y1;
     bool striped = false;
@@ -1500,6 +1537,15 @@ static void draw_line(GContext *ctx, const Theme *t) {
   if (n < 2) return;
   graphics_context_set_antialiased(ctx, true);
   int prev_band = -1;
+#if defined(PBL_ROUND)
+  {
+    int first_band = thermal_band(s_face.hours[0].deg);
+    set_thermal_stroke_band(ctx, t, first_band);
+    prev_band = first_band;
+    int fy = LAYOUT.plot.y + s_face.hours[0].temp_y;
+    graphics_draw_line(ctx, GPoint(BLEED_X0, fy), GPoint(LAYOUT.plot.x + s_col_mid[0], fy));
+  }
+#endif
   for (i = 0; i < n - 1; i++) {
     int band = thermal_band((s_face.hours[i].deg + s_face.hours[i + 1].deg) / 2);
     if (band != prev_band) {
@@ -1524,6 +1570,14 @@ static void draw_line(GContext *ctx, const Theme *t) {
       ly = ny;
     }
   }
+#if defined(PBL_ROUND)
+  {
+    int last_band = thermal_band(s_face.hours[n - 1].deg);
+    if (last_band != prev_band) set_thermal_stroke_band(ctx, t, last_band);
+    int ly = LAYOUT.plot.y + s_face.hours[n - 1].temp_y;
+    graphics_draw_line(ctx, GPoint(LAYOUT.plot.x + s_col_mid[n - 1], ly), GPoint(BLEED_X1 - 1, ly));
+  }
+#endif
   graphics_context_set_stroke_width(ctx, 1);
 }
 
@@ -1748,7 +1802,7 @@ static __attribute__((noinline)) void fade_past(GContext *ctx, const Theme *t, i
 #endif
   int fb_y0 = fb_bounds.origin.y;
   int fb_y1 = fb_bounds.origin.y + fb_bounds.size.h;
-  int x_start = LAYOUT.plot.x;
+  int x_start = BLEED_X0;
   int x_end = LAYOUT.plot.x + px;
   int y_start = LAYOUT.cloud.y;
   int y_end = LAYOUT.precip.y + LAYOUT.precip.h;
@@ -1985,11 +2039,14 @@ static void draw_wind(GContext *ctx, const Theme *t) {
   graphics_context_set_stroke_width(ctx, 1);
   // A plain area with no edge line, so nothing crosses the barbs drawn over it.
   graphics_context_set_stroke_color(ctx, t->wind);
-  for (px = 0; px < w; px++) {
-    int h = field_at_step(px, &idx, &s_face.hours[0].wind_h, sizeof(FaceHour));
+  for (px = BLEED_X0; px < BLEED_X1; px++) {
+    int x = px;
+    int cpx = x - LAYOUT.plot.x;
+    if (cpx < 0) cpx = 0;
+    else if (cpx >= w) cpx = w - 1;
+    int h = field_at_step(cpx, &idx, &s_face.hours[0].wind_h, sizeof(FaceHour));
     if (h <= 0) continue;
     if (h > LAYOUT.wind.h) h = LAYOUT.wind.h;
-    int x = LAYOUT.plot.x + px;
 #if defined(PBL_BW)
     // On 1-bit displays, stipple the wind area at 25% density so solid barbs read clearly over it.
     if ((x & 1) == 0) {
@@ -2022,7 +2079,7 @@ static void draw_precip(GContext *ctx, const Theme *t) {
   int w = LAYOUT.plot.w;
   int base = LAYOUT.precip.y + LAYOUT.precip.h;
   int i;
-  fill_rect(ctx, LAYOUT.precip.x, base - 1, LAYOUT.precip.w, 1, t->grid);
+  fill_rect(ctx, BLEED_X0, base - 1, BLEED_X1 - BLEED_X0, 1, t->grid);
   for (i = 0; i < n; i++) {
     int x = LAYOUT.plot.x + column_x(i, n, w);
     int cw = column_w(i, n, w);
@@ -2031,7 +2088,19 @@ static void draw_precip(GContext *ctx, const Theme *t) {
     int rain = s_face.hours[i].rain_h;
     if (rain > LAYOUT.precip.h - 2) rain = LAYOUT.precip.h - 2;
     int snow = s_face.hours[i].snow_h;
-    if (rain > 0) fill_rect(ctx, x, base - rain, cw, rain, t->rain);
+    if (rain > 0) {
+      int rx = x;
+      int rw = cw;
+#if defined(PBL_ROUND)
+      if (i == 0) {
+        rw += rx - BLEED_X0;
+        rx = BLEED_X0;
+      } else if (i == n - 1) {
+        rw = BLEED_X1 - rx;
+      }
+#endif
+      fill_rect(ctx, rx, base - rain, rw, rain, t->rain);
+    }
     if (snow > 0) {
       int top = base - rain;
       int y;
@@ -2046,29 +2115,24 @@ static void draw_precip(GContext *ctx, const Theme *t) {
 static void draw_freezing_line(GContext *ctx, const Theme *t) {
   if (s_face.freeze_y == FACE_NO_FREEZE || s_face.freeze_y >= LAYOUT.plot.h) return;
   int y = LAYOUT.plot.y + s_face.freeze_y;
-  int px;
+  int x;
   graphics_context_set_antialiased(ctx, false);
   graphics_context_set_stroke_color(ctx, t->muted);
-  for (px = 0; px < LAYOUT.plot.w; px += 4) {
-    graphics_draw_pixel(ctx, GPoint(LAYOUT.plot.x + px, y));
+  for (x = BLEED_X0; x < BLEED_X1; x += 4) {
+    graphics_draw_pixel(ctx, GPoint(x, y));
   }
 }
 
-// Softens the four outer corners of the chart card so night bands blend cleanly into the dial.
+#if !defined(PBL_ROUND)
+// Softens the four outer corners of the chart card on rectangular displays.
 static void round_chart_corners(GContext *ctx, const Theme *t) {
   int x0 = LAYOUT.plot.x;
   int x1 = LAYOUT.plot.x + LAYOUT.plot.w - 1;
   int y0 = LAYOUT.cloud.y;
   int y1 = LAYOUT.precip.y + LAYOUT.precip.h - 1;
-#if defined(PBL_ROUND)
-  static const int8_t TRIM[4] = {4, 2, 1, 1};
-  int rows = 4;
-#else
   static const int8_t TRIM[2] = {2, 1};
-  int rows = 2;
-#endif
   int r;
-  for (r = 0; r < rows; r++) {
+  for (r = 0; r < 2; r++) {
     int w = TRIM[r];
     fill_rect(ctx, x0, y0 + r, w, 1, t->bg);
     fill_rect(ctx, x1 - w + 1, y0 + r, w, 1, t->bg);
@@ -2076,6 +2140,7 @@ static void round_chart_corners(GContext *ctx, const Theme *t) {
     fill_rect(ctx, x1 - w + 1, y1 - r, w, 1, t->bg);
   }
 }
+#endif
 
 static void draw_static_chart(GContext *ctx, const Theme *t) {
   draw_night(ctx, t);
@@ -2086,7 +2151,9 @@ static void draw_static_chart(GContext *ctx, const Theme *t) {
   draw_line(ctx, t);
   if (!s_face.scenic) draw_wind(ctx, t);
   draw_precip(ctx, t);
+#if !defined(PBL_ROUND)
   round_chart_corners(ctx, t);
+#endif
 }
 
 #if !defined(PBL_PLATFORM_APLITE)
@@ -2261,18 +2328,23 @@ static __attribute__((noinline)) void draw_time_at(GContext *ctx, const Theme *t
   // The font's box has empty space above the digits; the layout's time box is the digits.
   int y = box_y - TIME_TOP_PAD;
 #if defined(PBL_COLOR)
-  // Two-tone time styling: bold hours, accent colon, softer minutes.
-  GSize h_size = graphics_text_layout_get_content_size(
-      hour_str, time_font, GRect(0, 0, 150, 100), GTextOverflowModeWordWrap, GTextAlignmentLeft);
-  GSize hc_size = graphics_text_layout_get_content_size(
-      hc_str, time_font, GRect(0, 0, 150, 100), GTextOverflowModeWordWrap, GTextAlignmentLeft);
-  draw_text(ctx, hour_str, time_font, GRect(x, y, h_size.w + 4, time_size.h + 4),
-            GTextAlignmentLeft, t->text);
-  draw_text(ctx, ":", time_font, GRect(x + h_size.w, y, hc_size.w - h_size.w + 4, time_size.h + 4),
-            GTextAlignmentLeft, t->accent);
-  draw_text(ctx, min_str, time_font,
-            GRect(x + hc_size.w, y, time_size.w - hc_size.w + 4, time_size.h + 4),
-            GTextAlignmentLeft, t->time_min);
+  if (s_face.plain_time) {
+    draw_text(ctx, text, time_font, GRect(x, y, time_size.w + 4, time_size.h + 4),
+              GTextAlignmentLeft, t->text);
+  } else {
+    // Two-tone time styling: bold hours, accent colon, softer minutes.
+    GSize h_size = graphics_text_layout_get_content_size(
+        hour_str, time_font, GRect(0, 0, 150, 100), GTextOverflowModeWordWrap, GTextAlignmentLeft);
+    GSize hc_size = graphics_text_layout_get_content_size(
+        hc_str, time_font, GRect(0, 0, 150, 100), GTextOverflowModeWordWrap, GTextAlignmentLeft);
+    draw_text(ctx, hour_str, time_font, GRect(x, y, h_size.w + 4, time_size.h + 4),
+              GTextAlignmentLeft, t->text);
+    draw_text(ctx, ":", time_font, GRect(x + h_size.w, y, hc_size.w - h_size.w + 4, time_size.h + 4),
+              GTextAlignmentLeft, t->accent);
+    draw_text(ctx, min_str, time_font,
+              GRect(x + hc_size.w, y, time_size.w - hc_size.w + 4, time_size.h + 4),
+              GTextAlignmentLeft, t->time_min);
+  }
 #else
   (void)hc_str;
   draw_text(ctx, text, time_font, GRect(x, y, time_size.w + 4, time_size.h + 4), GTextAlignmentLeft,
@@ -2451,6 +2523,11 @@ static void draw_slot_updated(GContext *ctx, const Theme *t, Rect box) {
   GSize size = text_size(shown, font);
   int mark_w = 8;
   int gap = 3;
+  if (mark_w + gap + size.w > box.w) gap = 1;
+  if (mark_w + gap + size.w > box.w) {
+    draw_fitted(ctx, shown, font, GRect(box.x, box.y, box.w, box.h), GTextAlignmentCenter, t->muted);
+    return;
+  }
   int left = box.x + (box.w - mark_w - gap - size.w) / 2;
   int cy = box.y + box.h / 2;
   draw_pixel_mark(ctx, UPDATED_MARK, (int)ARRAY_LENGTH(UPDATED_MARK), left - 1, cy - 4, t->muted);
@@ -2473,6 +2550,10 @@ static void draw_slot_wind(GContext *ctx, const Theme *t, Rect box, time_t now) 
   if (arrow_w + size.w > box.w - 6) {
     snprintf(text, sizeof(text), "%d", hour.wind_speed);
     size = text_size(text, font);
+  }
+  if (arrow && arrow_w + size.w > box.w) {
+    draw_fitted(ctx, text, font, GRect(box.x, box.y, box.w, box.h), GTextAlignmentCenter, t->muted);
+    return;
   }
   int x = box.x + (box.w - arrow_w - size.w) / 2;
   if (arrow) {
@@ -2516,6 +2597,11 @@ static void draw_slot_humidity(GContext *ctx, const Theme *t, Rect box, time_t n
   GSize size = text_size(text, font);
   int mark_w = 5;
   int gap = 3;
+  if (mark_w + gap + size.w > box.w) gap = 1;
+  if (mark_w + gap + size.w > box.w) {
+    draw_fitted(ctx, text, font, GRect(box.x, box.y, box.w, box.h), GTextAlignmentCenter, t->muted);
+    return;
+  }
   int left = box.x + (box.w - mark_w - gap - size.w) / 2;
   int cy = box.y + box.h / 2;
   draw_pixel_mark(ctx, DROP_MARK, (int)ARRAY_LENGTH(DROP_MARK), left, cy - 3, t->muted);
@@ -2546,6 +2632,11 @@ static void draw_slot_sun(GContext *ctx, const Theme *t, Rect box, time_t now) {
   GSize size = text_size(text, font);
   int mark_w = 7;
   int gap = 3;
+  if (mark_w + gap + size.w > box.w) gap = 1;
+  if (mark_w + gap + size.w > box.w) {
+    draw_fitted(ctx, text, font, GRect(box.x, box.y, box.w, box.h), GTextAlignmentCenter, t->muted);
+    return;
+  }
   int left = box.x + (box.w - mark_w - gap - size.w) / 2;
   int cy = box.y + box.h / 2;
   if (is_rise) {
@@ -2618,6 +2709,11 @@ static void draw_battery(GContext *ctx, const Theme *t) {
   GSize size = text_size(text, font);
   int gap = BATTERY_GAP;
   int total = BATTERY_W + 2 + gap + size.w;
+  if (total > LAYOUT.battery.w) {
+    snprintf(text, sizeof(text), "%u", (unsigned)charge.charge_percent);
+    size = text_size(text, font);
+    total = BATTERY_W + 2 + gap + size.w;
+  }
   int x = LAYOUT.battery.x + (LAYOUT.battery.w - total) / 2;
   int y = LAYOUT.battery.y + (LAYOUT.battery.h - BATTERY_H) / 2 + 1;
   graphics_context_set_antialiased(ctx, false);
@@ -2768,10 +2864,11 @@ static void draw_quick_view(GContext *ctx, const Theme *t, GRect area, struct tm
   draw_battery(ctx, t);
   int top_y = LAYOUT.battery.y + LAYOUT.battery.h + 4;
   int avail_h = (area.origin.y + area.size.h) - top_y;
-  int block_h = LAYOUT.time.h + 4 + LAYOUT.meta.h;
+  int qv_gap = FACE_LARGE_SCREEN ? 8 : 6;
+  int block_h = LAYOUT.time.h + qv_gap + LAYOUT.meta.h;
   int time_y = top_y + (avail_h - block_h) / 2;
   if (time_y < top_y) time_y = top_y;
-  int meta_y = time_y + LAYOUT.time.h + 4;
+  int meta_y = time_y + LAYOUT.time.h + qv_gap;
   draw_time_at(ctx, t, local, time_y, h24);
   if (meta_y + LAYOUT.meta.h <= area.origin.y + area.size.h + 2) {
     draw_meta_at(ctx, t, local, now, meta_y, true);
@@ -2786,13 +2883,18 @@ static void draw_quick_view(GContext *ctx, const Theme *t, GRect area, struct tm
 
 #if defined(PBL_ROUND)
 // Whisper-thin perimeter battery arc around round dials (Gabbro & Chalk) so the composition
-// embraces the circular bezel — and keeps battery quietly visible even in Scenic mode.
+// embraces the circular bezel — and frames the full-bleed chart cleanly inside the rim.
 static __attribute__((noinline)) void draw_bezel_arc(GContext *ctx, const Theme *t, GRect bounds) {
   BatteryChargeState charge = battery_state_service_peek();
   s_last_charge_pct = charge.charge_percent;
   s_last_charging = charge.is_charging;
-  GRect ring = grect_inset(bounds, GEdgeInsets(2));
   graphics_context_set_antialiased(ctx, true);
+  // Mask the outer rim (including outermost equator pixels) to bg so edge-to-edge chart layers
+  // never leak outside the bezel ring and keep a crisp 1px breathing gap inside the battery arc.
+  graphics_context_set_fill_color(ctx, t->bg);
+  graphics_fill_radial(ctx, grect_inset(bounds, GEdgeInsets(-2)), GOvalScaleModeFitCircle, 7, 0,
+                       TRIG_MAX_ANGLE);
+  GRect ring = grect_inset(bounds, GEdgeInsets(2));
   graphics_context_set_fill_color(ctx, t->bezel_track);
   graphics_fill_radial(ctx, ring, GOvalScaleModeFitCircle, 2, 0, TRIG_MAX_ANGLE);
   bool low = charge.charge_percent <= 20 && !charge.is_charging;
@@ -2874,10 +2976,12 @@ void face_paint(Layer *layer, GContext *ctx) {
       }
       draw_battery(ctx, t);
     }
-#if defined(PBL_ROUND)
-    draw_bezel_arc(ctx, t, bounds);
-#endif
   }
+#if defined(PBL_ROUND)
+  if (dirty & (FACE_DIRTY_BATTERY | FACE_DIRTY_CHART)) {
+    draw_bezel_arc(ctx, t, bounds);
+  }
+#endif
   if ((dirty & FACE_DIRTY_TOP_CENTER) && !s_face.scenic) {
     if (!full) {
       fill_rect(ctx, LAYOUT.windnow.x, LAYOUT.windnow.y - 1, LAYOUT.windnow.w, LAYOUT.windnow.h + 2,

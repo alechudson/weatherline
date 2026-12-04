@@ -121,14 +121,16 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
 }
 
 static void init(void) {
+  // Load any persisted frame before opening AppMessage or allocating the chart cache so its
+  // transient read buffer runs on an empty heap (important on 24 KB aplite).
+  face_load();
+  face_init();
+
   app_message_register_inbox_received(inbox_received);
   uint32_t max_inbox = app_message_inbox_size_maximum();
   uint32_t inbox = FACE_MAX_BYTES + 64;
   if (inbox > max_inbox) inbox = max_inbox;
   app_message_open(inbox, 64);
-
-  face_init();
-  face_load();
 
   s_window = window_create();
   // Keep the framebuffer between partial repaints so normal minute ticks only flush the time band.

@@ -23,6 +23,7 @@ test('empty storage reads the defaults and days 9 is stored as 2', function() {
     refreshMin: 60,
     theme: 'dark',
     style: 'full',
+    timeStyle: 'twotone',
     topLeft: 'steps',
     topLine: 'wind',
     btAlert: false,
@@ -66,6 +67,7 @@ test('the config page posts the settings through pebblejs close', function() {
   assert.equal(html.indexOf('name="tempMode"') > 0, true);
   assert.equal(html.indexOf('name="refreshMin"') > 0, true);
   assert.equal(html.indexOf('name="theme"') > 0, true);
+  assert.equal(html.indexOf('name="timeStyle"') > 0, true);
   assert.equal(html.indexOf('name="topLeft"') > 0, true);
   assert.equal(html.indexOf('name="topLine"') > 0, true);
   assert.equal(html.indexOf('name="btAlert"') > 0, true);
@@ -83,11 +85,13 @@ test('theme accepts dark, light, mono, paper, blueprint, or dusk, and style acce
     var saved = settings.applyConfig(storage, encodeURIComponent(JSON.stringify({theme: theme})));
     assert.equal(saved.theme, theme);
   });
-  var odd = settings.applyConfig(storage, encodeURIComponent(JSON.stringify({theme: 'sepia', style: 'wild'})));
+  var odd = settings.applyConfig(storage, encodeURIComponent(JSON.stringify({theme: 'sepia', style: 'wild', timeStyle: 'neon'})));
   assert.equal(odd.theme, 'dark');
   assert.equal(odd.style, 'full');
-  var scenic = settings.applyConfig(storage, encodeURIComponent(JSON.stringify({style: 'scenic'})));
+  assert.equal(odd.timeStyle, 'twotone');
+  var scenic = settings.applyConfig(storage, encodeURIComponent(JSON.stringify({style: 'scenic', timeStyle: 'plain'})));
   assert.equal(scenic.style, 'scenic');
+  assert.equal(scenic.timeStyle, 'plain');
 });
 
 test('top slots, tempMode, btAlert, and fixed location normalize safely', function() {
