@@ -82,6 +82,17 @@ static void window_appear(Window *window) {
   paint_regions(FACE_DIRTY_ALL);
 }
 
+static void focus_will_change(bool in_focus) {
+  face_invalidate_all();
+  if (in_focus) {
+    paint_regions(FACE_DIRTY_ALL);
+  } else {
+    // Mark all regions dirty while losing focus so PebbleOS's pre-transition render on return
+    // performs a full repaint even if a minute tick arrived while covered by a notification.
+    face_mark_dirty(FACE_DIRTY_ALL);
+  }
+}
+
 static void focus_did_change(bool in_focus) {
   if (in_focus) {
     face_invalidate_all();
@@ -90,6 +101,12 @@ static void focus_did_change(bool in_focus) {
 }
 
 #if !defined(PBL_PLATFORM_APLITE)
+static void unobstructed_change(AnimationProgress progress, void *context) {
+  (void)progress;
+  (void)context;
+  paint_regions(FACE_DIRTY_ALL);
+}
+
 static void unobstructed_did_change(void *context) {
   (void)context;
   face_invalidate_all();
@@ -148,10 +165,12 @@ static void init(void) {
   battery_state_service_subscribe(battery_handler);
   bluetooth_connection_service_subscribe(bluetooth_handler);
   app_focus_service_subscribe_handlers((AppFocusHandlers){
+    .will_focus = focus_will_change,
     .did_focus = focus_did_change,
   });
 #if !defined(PBL_PLATFORM_APLITE)
   unobstructed_area_service_subscribe((UnobstructedAreaHandlers){
+    .change = unobstructed_change,
     .did_change = unobstructed_did_change,
   }, NULL);
 #endif

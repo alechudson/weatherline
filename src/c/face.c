@@ -2855,32 +2855,6 @@ void face_mark_dirty(uint8_t mask) {
   s_dirty |= mask;
 }
 
-#if !defined(PBL_PLATFORM_APLITE)
-static void draw_quick_view(GContext *ctx, const Theme *t, GRect area, struct tm *local,
-                            time_t now, bool h24) {
-  fill_rect(ctx, area.origin.x, area.origin.y, area.size.w, area.size.h, t->bg);
-  draw_top_slot(ctx, t, LAYOUT.steps, s_top_left, now);
-  draw_top_slot(ctx, t, LAYOUT.windnow, s_top_center, now);
-  draw_battery(ctx, t);
-  int top_y = LAYOUT.battery.y + LAYOUT.battery.h + 4;
-  int avail_h = (area.origin.y + area.size.h) - top_y;
-  int qv_gap = FACE_LARGE_SCREEN ? 8 : 6;
-  int block_h = LAYOUT.time.h + qv_gap + LAYOUT.meta.h;
-  int time_y = top_y + (avail_h - block_h) / 2;
-  if (time_y < top_y) time_y = top_y;
-  int meta_y = time_y + LAYOUT.time.h + qv_gap;
-  draw_time_at(ctx, t, local, time_y, h24);
-  if (meta_y + LAYOUT.meta.h <= area.origin.y + area.size.h + 2) {
-    draw_meta_at(ctx, t, local, now, meta_y, true);
-  }
-#if defined(PBL_ROUND)
-  draw_bluetooth_at(ctx, t, LAYOUT.bt_x, LAYOUT.bt_y);
-#else
-  draw_bluetooth_at(ctx, t, LAYOUT.bt_x, time_y + LAYOUT.time.h / 2);
-#endif
-}
-#endif
-
 #if defined(PBL_ROUND)
 // Whisper-thin perimeter battery arc around round dials (Gabbro & Chalk) so the composition
 // embraces the circular bezel — and frames the full-bleed chart cleanly inside the rim.
@@ -2907,6 +2881,37 @@ static __attribute__((noinline)) void draw_bezel_arc(GContext *ctx, const Theme 
 }
 #endif
 
+#if !defined(PBL_PLATFORM_APLITE)
+static void draw_quick_view(GContext *ctx, const Theme *t, GRect bounds, GRect area,
+                            struct tm *local, time_t now, bool h24) {
+  // Always clear the full window (not just the unobstructed area) because the window uses
+  // GColorClear for partial repaints; leaving the obstructed region uncleared exposes stale
+  // graphics or PebbleOS's initial 0xFF white framebuffer beneath/behind Quick View.
+  fill_rect(ctx, bounds.origin.x, bounds.origin.y, bounds.size.w, bounds.size.h, t->bg);
+  if (area.size.h <= 0) return;
+  draw_top_slot(ctx, t, LAYOUT.steps, s_top_left, now);
+  draw_top_slot(ctx, t, LAYOUT.windnow, s_top_center, now);
+  draw_battery(ctx, t);
+  int top_y = LAYOUT.battery.y + LAYOUT.battery.h + 4;
+  int avail_h = (area.origin.y + area.size.h) - top_y;
+  int qv_gap = FACE_LARGE_SCREEN ? 8 : 6;
+  int block_h = LAYOUT.time.h + qv_gap + LAYOUT.meta.h;
+  int time_y = top_y + (avail_h - block_h) / 2;
+  if (time_y < top_y) time_y = top_y;
+  int meta_y = time_y + LAYOUT.time.h + qv_gap;
+  draw_time_at(ctx, t, local, time_y, h24);
+  if (meta_y + LAYOUT.meta.h <= area.origin.y + area.size.h + 2) {
+    draw_meta_at(ctx, t, local, now, meta_y, true);
+  }
+#if defined(PBL_ROUND)
+  draw_bluetooth_at(ctx, t, LAYOUT.bt_x, LAYOUT.bt_y);
+  draw_bezel_arc(ctx, t, bounds);
+#else
+  draw_bluetooth_at(ctx, t, LAYOUT.bt_x, time_y + LAYOUT.time.h / 2);
+#endif
+}
+#endif
+
 static void record_slot_state(time_t now, uint8_t slot) {
   if (slot_uses_hour(slot)) s_last_hour_now = hour_now(now);
   if (slot == SLOT_FEELS) s_last_feels_now = feels_now(now);
@@ -2928,7 +2933,7 @@ void face_paint(Layer *layer, GContext *ctx) {
   GRect unobstructed = layer_get_unobstructed_bounds(layer);
   if (unobstructed.size.h < bounds.size.h) {
     s_quick_view = true;
-    draw_quick_view(ctx, t, unobstructed, &local, now, h24);
+    draw_quick_view(ctx, t, bounds, unobstructed, &local, now, h24);
     record_slot_state(now, s_top_left);
     record_slot_state(now, s_top_center);
     s_last_24h = h24;
